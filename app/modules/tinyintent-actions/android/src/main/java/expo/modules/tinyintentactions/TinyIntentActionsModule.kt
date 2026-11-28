@@ -10,7 +10,9 @@ import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
+import android.speech.tts.TextToSpeech
 import android.view.WindowManager
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
@@ -119,22 +121,21 @@ class TinyIntentActionsModule : Module() {
       start(Intent(action))
     }
 
-    // Best contact match by display name; requires READ_CONTACTS (requested from JS).
-    Function("findContact") { name: String ->
+    // Every contact with a phone number, as (name, number). Matching is plain code in JS (FR-25); needs READ_CONTACTS.
+    AsyncFunction("allContacts") {
       val cols = arrayOf(
         ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
         ContactsContract.CommonDataKinds.Phone.NUMBER
       )
-      val rows = mutableListOf<Pair<String, String>>()
-      context.contentResolver.query(
-        ContactsContract.CommonDataKinds.Phone.CONTENT_URI, cols,
-        "${cols[0]} LIKE ?", arrayOf("%${name.trim()}%"), null
-      )?.use { c -> while (c.moveToNext()) rows += c.getString(0) to c.getString(1) }
-      val q = name.trim().lowercase()
-      val best = rows.firstOrNull { it.first.lowercase() == q }
-        ?: rows.firstOrNull { it.first.lowercase().startsWith(q) }
-        ?: rows.firstOrNull()
-      best?.let { mapOf("name" to it.first, "number" to it.second) }
+      val rows = mutableListOf<Map<String, String>>()
+      context.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, cols, null, null, null)?.use { c ->
+        while (c.moveToNext()) {
+          val name = c.getString(0) ?: continue
+          val number = c.getString(1) ?: continue
+          rows += mapOf("name" to name, "number" to number)
+        }
+      }
+      rows
     }
 
     // Writes (or appends) a UTF-8 file under the app's external files dir; returns the absolute path.
@@ -145,9 +146,38 @@ class TinyIntentActionsModule : Module() {
       f.absolutePath
     }
 
+    // Reads a UTF-8 file under the app's files dir; null if it doesn't exist.
+    Function("readFile") { relativePath: String ->
+      val f = File(filesBase(), relativePath)
+      if (f.exists()) f.readText() else null
+    }
+
     Function("listFiles") { relativeDir: String ->
       File(filesBase(), relativeDir).listFiles()?.map { mapOf("name" to it.name, "size" to it.length().toDouble()) } ?: emptyList()
     }
+
+    // FR-10: true when the package can't open network sockets at all (no INTERNET permission), so audio it handles
+    // stays on the phone by construction. Used to vet a speech recognizer before addressing it by package.
+    Function("lacksInternet") { pkg: String ->
+      context.packageManager.checkPermission(android.Manifest.permission.INTERNET, pkg) !=
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    // FR-24: voices of the default TTS engine that are installed and need no network, as Android itself reports them.
+    // Spoken answers carry command details (contact names, reminder text), so only these voices may speak them.
+    AsyncFunction("offlineVoices") { promise: Promise ->
+      var tts: TextToSpeech? = null
+      tts = TextToSpeech(context) { status ->
+        val voices = if (status == TextToSpeech.SUCCESS) tts?.voices.orEmpty() else emptySet()
+        val out = voices
+          .filter { !it.isNetworkConnectionRequired && !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+          .map { mapOf("id" to it.name, "lang" to it.locale.toLanguageTag()) }
+        tts?.shutdown()
+        promise.resolve(out)
+      }
+    }
+
+    Function("cpuCount") { Runtime.getRuntime().availableProcessors() }
 
     Function("keepScreenOn") { on: Boolean ->
       val activity = appContext.currentActivity ?: return@Function

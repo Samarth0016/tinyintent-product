@@ -17,8 +17,14 @@ export const MODELS: ModelInfo[] = [
 
 /** FR-1: the fine-tuned Qwen2.5-0.5B. */
 export const DEFAULT_MODEL = MODELS[0];
-/** FR-6 (M1 makes this per device): 6 is best on the A32's Helio G80; 8 collapses generation. */
-export const DEFAULT_THREADS = 6;
+/**
+ * FR-6: 6 is best on the A32's 8-core Helio G80 (2 big + 6 little; 8 threads collapses generation to 3.7 tok/s).
+ * Other phones: leave two cores for the UI and the system, never more threads than cores. Only the A32 is measured.
+ */
+export const DEFAULT_THREADS = (() => {
+  const cores = Actions.cpuCount();
+  return cores >= 8 ? 6 : Math.max(1, cores - 2);
+})();
 
 /** Models are pushed by tinyintent/scripts/push_models.ps1 to /sdcard/Android/data/<pkg>/files/models. */
 export const modelsDir = () => `${Actions.externalFilesDir()}/models`;

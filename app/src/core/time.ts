@@ -42,13 +42,49 @@ export function reminderStart(
   return { begin: new Date(now.getTime() + 60 * 60 * 1000), allDay: false };
 }
 
-/** 1h 5m 30s style, for timer confirmations. */
-export function formatDuration(seconds: number): string {
+const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+
+/** 3900 -> "1 hour 5 minutes": the spoken form. */
+export function spokenDuration(seconds: number): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = seconds % 60;
-  return [h && `${h}h`, m && `${m}m`, s && `${s}s`].filter(Boolean).join(' ') || '0s';
+  return [h && plural(h, 'hour'), m && plural(m, 'minute'), s && plural(s, 'second')].filter(Boolean).join(' ') || '0 seconds';
 }
 
-export const formatWhen = (d: Date) =>
-  d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' });
+/** 3900 -> "1:05:00", 300 -> "5:00": the card form. */
+export function clockDuration(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = String(seconds % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
+/** [7, 0] -> "7:00 AM" in the phone's locale. */
+export const clockTime = (h: number, m: number) =>
+  new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/** "today", "tomorrow", "Friday" (within a week) or "Mon, 25 Dec". */
+export function dayPhrase(d: Date, now = new Date()): string {
+  const midnight = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((midnight(d) - midnight(now)) / 86400000);
+  if (days === 0) return 'today';
+  if (days === 1) return 'tomorrow';
+  if (days > 1 && days < 7) return d.toLocaleDateString([], { weekday: 'long' });
+  return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+const DAY_NAMES: Record<string, string> = {
+  mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday',
+};
+
+/** ["mon","fri"] -> "every Monday and Friday"; mon-fri -> "on weekdays". */
+export function repeatPhrase(days: string[] | undefined): string {
+  if (!days?.length) return '';
+  const set = new Set(days);
+  if (set.size === 7) return 'every day';
+  if (set.size === 5 && !set.has('sat') && !set.has('sun')) return 'on weekdays';
+  if (set.size === 2 && set.has('sat') && set.has('sun')) return 'on weekends';
+  const names = days.map((d) => DAY_NAMES[d]);
+  return `every ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]}`;
+}

@@ -1,5 +1,6 @@
 import { execute, type ActionResult } from './actions';
-import { lastStages, loadModel, parseCommand, type DecodeMode, type ParseResult } from './llm';
+import type { Contact } from './contacts';
+import { lastStages, loadModel, parseCommand, warmUp, type DecodeMode, type ParseResult } from './llm';
 import { DEFAULT_MODEL, DEFAULT_THREADS, type ModelInfo } from './models';
 
 // text -> parse queue -> model (auto decoding) -> validated JSON -> dispatcher (SRS section 7).
@@ -23,12 +24,10 @@ export function enqueue<T>(job: () => Promise<T>): Promise<T> {
 export function preload(): Promise<number> {
   return enqueueLogged(async () => {
     const loadMs = await loadModel(DEFAULT_MODEL, DEFAULT_THREADS);
-    const t0 = Date.now();
-    await parseCommand('warm up the cache', 'free');
-    const warmMs = Date.now() - t0;
+    const warm = await warmUp();
     // readyMs is measured from JS start, so it slightly understates NFR-2 (launch -> ready).
     console.log(
-      `[ti-stage] ready ${JSON.stringify({ model: DEFAULT_MODEL.id, threads: DEFAULT_THREADS, loadMs, warmMs, readyMs: Date.now() - jsStart })}`,
+      `[ti-stage] ready ${JSON.stringify({ model: DEFAULT_MODEL.id, threads: DEFAULT_THREADS, loadMs, warmMs: warm.ms, warmFrom: warm.from, readyMs: Date.now() - jsStart })}`,
     );
     return loadMs;
   });
@@ -36,7 +35,8 @@ export function preload(): Promise<number> {
 
 export type RunOptions = { model: ModelInfo; threads: number; mode: DecodeMode; exec: boolean };
 export const DEFAULT_RUN: RunOptions = { model: DEFAULT_MODEL, threads: DEFAULT_THREADS, mode: 'auto', exec: true };
-export type RunResult = { input: string; parse: ParseResult; action: ActionResult | null };
+export type Stages = Record<string, number | string>;
+export type RunResult = { input: string; parse: ParseResult; action: ActionResult | null; stages?: Stages };
 
 const ms = (x: number) => Math.round(x);
 
@@ -66,26 +66,32 @@ export function runCommand(input: string, o: RunOptions = DEFAULT_RUN): Promise<
     let action: ActionResult | null = null;
     if (o.exec && parse.parsed) {
       action = await execute(parse.parsed);
-      console.log(`[tinyintent] action ${JSON.stringify(action)}`);
+      console.log(`[tinyintent] action ${JSON.stringify({ ok: action.ok, message: action.message })}`);
     }
     const done = Date.now();
     const s = lastStages()!;
     // prefill + decode + other = the first attempt; other is templating, tokenizing, bridge and validation.
-    console.log(
-      `[ti-stage] command ${JSON.stringify({
-        input,
-        model: o.model.id,
-        mode: o.mode,
-        queueMs: started - submitted,
-        loadMs: loaded - started,
-        prefillMs: ms(s.first.prompt_ms),
-        decodeMs: ms(s.first.predicted_ms),
-        otherMs: ms(s.firstMs - s.first.prompt_ms - s.first.predicted_ms),
-        retryMs: s.retryMs,
-        dispatchMs: done - dispatched,
-        totalMs: done - submitted,
-      })}`,
-    );
-    return { input, parse, action };
+    const stages = {
+      input,
+      model: o.model.id,
+      mode: o.mode,
+      queueMs: started - submitted,
+      loadMs: loaded - started,
+      prefillMs: ms(s.first.prompt_ms),
+      decodeMs: ms(s.first.predicted_ms),
+      otherMs: ms(s.firstMs - s.first.prompt_ms - s.first.predicted_ms),
+      retryMs: s.retryMs,
+      dispatchMs: done - dispatched,
+      totalMs: done - submitted,
+    };
+    console.log(`[ti-stage] command ${JSON.stringify(stages)}`);
+    return { input, parse, action, stages };
   });
+}
+
+/** FR-25: the user picked one of several matching contacts; run the same action for that person. */
+export async function pickContact(r: RunResult, pick: Contact): Promise<RunResult> {
+  const action = await execute(r.parse.parsed!, pick);
+  console.log(`[tinyintent] action ${JSON.stringify({ ok: action.ok, message: action.message })}`);
+  return { ...r, action };
 }

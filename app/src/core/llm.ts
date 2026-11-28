@@ -3,6 +3,7 @@ import prompt from '../generated/prompt.json';
 import outputSchema from '../generated/output.schema.json';
 import { extractJson, validate, type Parsed } from './validate';
 import { modelsDir, type ModelInfo } from './models';
+import Actions from '../../modules/tinyintent-actions';
 
 // Ported from research commit d7ba90f (tinyintent/app/src/llm.ts). Changes: loadModel reports the load time of the
 // context that is loaded (so an eval after the startup preload still records it), and parseCommand keeps per-attempt
@@ -126,6 +127,35 @@ export async function parseCommand(command: string, mode: DecodeMode): Promise<P
     timings: r.timings,
     ...(mode === 'auto' ? { retried, firstText } : {}),
   };
+}
+
+/** Stable short key for (model file, prompt): a saved prompt cache is only valid for exactly that pair. */
+function cacheKey(model: ModelInfo): string {
+  const src = `${model.file}\n${JSON.stringify(messages('').slice(0, -1))}`;
+  let h = 5381;
+  for (let i = 0; i < src.length; i++) h = ((h << 5) + h + src.charCodeAt(i)) | 0;
+  return `${model.id}-${(h >>> 0).toString(16)}`;
+}
+
+/**
+ * FR-5 / NFR-2: fill the KV cache with the shared prompt prefix. The first launch computes it (~3-5 s on the A32) and
+ * saves it to `prompt-cache/<model>-<key>.bin`; later launches load the file instead. Any load failure recomputes.
+ */
+export async function warmUp(): Promise<{ from: 'file' | 'computed'; ms: number }> {
+  if (!ctx || !loadedInfo) throw new Error('No model loaded');
+  const t0 = Date.now();
+  const name = `${cacheKey(loadedInfo)}.bin`;
+  const path = `${Actions.externalFilesDir()}/prompt-cache/${name}`;
+  if (Actions.listFiles('prompt-cache').some((f) => f.name === name)) {
+    try {
+      const r = await ctx.loadSession(path);
+      if (r.tokens_loaded > 0) return { from: 'file', ms: Date.now() - t0 };
+    } catch {}
+  }
+  await complete('warm up the cache', false);
+  Actions.writeFile(`prompt-cache/${name}`, '', false); // creates the folder; saveSession overwrites the file
+  await ctx.saveSession(path);
+  return { from: 'computed', ms: Date.now() - t0 };
 }
 
 export async function bench(pp = 256, tg = 64) {

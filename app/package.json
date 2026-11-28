@@ -4,6 +4,8 @@
   "main": "index.ts",
   "dependencies": {
     "expo": "~57.0.34",
+    "expo-speech": "~57.0.3",
+    "expo-speech-recognition": "^57.1.1",
     "expo-status-bar": "~57.0.1",
     "llama.rn": "0.12.9",
     "react": "19.2.3",

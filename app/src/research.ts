@@ -3,7 +3,7 @@ import { Linking } from 'react-native';
 import Actions from '../modules/tinyintent-actions';
 import { runEval } from './core/eval';
 import { DECODE_MODES, bench, loadModel, type DecodeMode } from './core/llm';
-import { MODELS, findModel } from './core/models';
+import { MODELS, findModel, type ModelInfo } from './core/models';
 import { enqueueLogged, runCommand, type RunResult } from './core/pipeline';
 
 // FR-40: the research deep links, driven from the PC by tinyintent/scripts/ti.sh and run_evals.sh. Parameters,
@@ -24,6 +24,42 @@ async function screenOn<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Evals in a row (FR-42 files, [tinyintent] eval lines). Shared by the deep link and the Developer screen. */
+export function evalBatch(runs: { m: ModelInfo; mode: DecodeMode }[], threads: number, status: (s: string) => void) {
+  status('Eval queued…');
+  return enqueueLogged(() =>
+    screenOn(async () => {
+      for (const r of runs) {
+        status(`Eval ${r.m.label} - ${r.mode} - ${threads} threads`);
+        const s = await runEval(r.m, r.mode, threads, (done, total, last) =>
+          status(`Eval ${r.m.label} - ${r.mode}: ${done}/${total}, last ${last?.latencyMs ?? 0} ms`),
+        );
+        console.log(`[tinyintent] eval ${JSON.stringify(s)}`);
+      }
+      status('Eval finished');
+      console.log('[tinyintent] eval-done');
+    }),
+  );
+}
+
+/** llama.rn bench at each thread count ([tinyintent] bench lines). Shared by the deep link and the Developer screen. */
+export function benchBatch(m: ModelInfo, threadList: number[], status: (s: string) => void) {
+  status('Bench queued…');
+  return enqueueLogged(() =>
+    screenOn(async () => {
+      for (const t of threadList) {
+        await loadModel(m, t);
+        status(`Benchmarking ${m.label} @ ${t} threads…`);
+        const b = await bench();
+        console.log(`[tinyintent] bench-raw ${JSON.stringify(b)}`);
+        console.log(`[tinyintent] bench ${JSON.stringify({ model: m.id, threads: t, pp: b.speedPp, tg: b.speedTg })}`);
+      }
+      status('Bench finished');
+      console.log('[tinyintent] bench-done');
+    }),
+  );
+}
+
 function handle(url: string, ui: ResearchHooks) {
   let u: URL;
   try {
@@ -40,47 +76,21 @@ function handle(url: string, ui: ResearchHooks) {
   if (u.host === 'parse') {
     ui.status('Running a command from the PC…');
     const exec = q('exec') === '1';
-    runCommand(q('text') ?? '', { model: findModel(q('model')), threads, mode: modes[0] ?? 'auto', exec }).then(ui.result, failed);
+    runCommand(q('text') ?? '', { model: findModel(q('model')), threads, mode: modes[0] ?? 'auto', exec }).then((r) => {
+      ui.status('');
+      ui.result(r);
+    }, failed);
   }
 
   if (u.host === 'eval') {
     const ids = q('models');
     const models = !ids || ids === 'all' ? MODELS : MODELS.filter((m) => ids.split(',').includes(m.id));
     const evalModes: DecodeMode[] = modes.length ? modes : ['free', 'constrained'];
-    const runs = models.flatMap((m) => evalModes.map((mode) => ({ m, mode })));
-    ui.status('Eval queued…');
-    enqueueLogged(() =>
-      screenOn(async () => {
-        for (const r of runs) {
-          ui.status(`Eval ${r.m.label} - ${r.mode} - ${threads} threads`);
-          const s = await runEval(r.m, r.mode, threads, (done, total, last) =>
-            ui.status(`Eval ${r.m.label} - ${r.mode}: ${done}/${total}, last ${last?.latencyMs ?? 0} ms`),
-          );
-          console.log(`[tinyintent] eval ${JSON.stringify(s)}`);
-        }
-        ui.status('Eval finished');
-        console.log('[tinyintent] eval-done');
-      }),
-    ).catch(failed);
+    evalBatch(models.flatMap((m) => evalModes.map((mode) => ({ m, mode }))), threads, ui.status).catch(failed);
   }
 
   if (u.host === 'bench') {
-    const m = findModel(q('model'));
-    const list = (q('threads') ?? '2,4,6,8').split(',').map(Number);
-    ui.status('Bench queued…');
-    enqueueLogged(() =>
-      screenOn(async () => {
-        for (const t of list) {
-          await loadModel(m, t);
-          ui.status(`Benchmarking ${m.label} @ ${t} threads…`);
-          const b = await bench();
-          console.log(`[tinyintent] bench-raw ${JSON.stringify(b)}`);
-          console.log(`[tinyintent] bench ${JSON.stringify({ model: m.id, threads: t, pp: b.speedPp, tg: b.speedTg })}`);
-        }
-        ui.status('Bench finished');
-        console.log('[tinyintent] bench-done');
-      }),
-    ).catch(failed);
+    benchBatch(findModel(q('model')), (q('threads') ?? '2,4,6,8').split(',').map(Number), ui.status).catch(failed);
   }
 }
 

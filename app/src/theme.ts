@@ -14,7 +14,9 @@ export const theme = {
   },
   space: { xs: 4, s: 8, m: 16, l: 24, xl: 40 },
   radius: { s: 10, m: 16, pill: 999 },
-  font: { title: 28, body: 17, small: 13, mono: 'monospace' },
+  font: { hero: 32, title: 28, body: 17, small: 13, mono: 'monospace' },
   /** NFR-10: minimum touch target, dp. */
   touch: 48,
+  /** The one primary button (SRS 1.1): the microphone. */
+  mic: 88,
 } as const;

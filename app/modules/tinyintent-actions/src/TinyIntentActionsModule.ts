@@ -15,9 +15,16 @@ declare class TinyIntentActionsModule extends NativeModule<{}> {
   /** returns the package that handled it, or null if Android chose (e.g. browser fallback) */
   openUrl(url: string, packageName: string | null): string | null;
   openSettings(action: string): void;
-  findContact(name: string): ContactMatch | null;
+  /** Every contact with a phone number; requires READ_CONTACTS. */
+  allContacts(): Promise<ContactMatch[]>;
   writeFile(relativePath: string, content: string, append: boolean): string;
+  readFile(relativePath: string): string | null;
   listFiles(relativeDir: string): { name: string; size: number }[];
+  /** true when the package has no INTERNET permission (it cannot reach the network). */
+  lacksInternet(packageName: string): boolean;
+  /** Installed TTS voices that need no network (Voice.isNetworkConnectionRequired false). */
+  offlineVoices(): Promise<{ id: string; lang: string }[]>;
+  cpuCount(): number;
   /** FLAG_KEEP_SCREEN_ON on the current activity (evals/benches: a dark screen runs ~3x slower). */
   keepScreenOn(on: boolean): void;
 }
