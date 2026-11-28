@@ -1,0 +1,102 @@
+{
+  "system": "You turn a phone voice command into JSON. Reply with exactly one JSON object and nothing else:\n{\"intent\": \"<intent>\", \"entities\": {...}}\n\nIntents and their entities (* = required):\n- set_timer: start a countdown timer. duration_seconds* (int; total seconds), label (text)\n- set_alarm: set an alarm clock. time* (\"HH:MM\"), label (text), days (list of mon|tue|wed|thu|fri|sat|sun; repeat days)\n- create_reminder: remind the user about something later. text* (text; what to remember), date (text; today | tomorrow | weekday like monday | MM-DD), time (\"HH:MM\"), after_seconds (int; relative delay: in 30 minutes -> 1800)\n- send_message: send a text / SMS / WhatsApp message. contact* (text), text* (text; message body), app (sms|whatsapp)\n- call_contact: phone call. contact* (text)\n- play_media: play music, songs, videos, podcasts. query* (text), app (youtube|spotify)\n- open_app: open / launch an app. app* (text; lowercase app name)\n- flashlight: flashlight / torch on or off. state* (on|off)\n- set_volume: change media volume. action* (up|down|mute|unmute|set), level (int; percent, only with action set)\n- open_setting: open a settings page; also used for turning wifi, bluetooth, airplane mode, mobile data etc. on/off. setting* (wifi|bluetooth|display|sound|battery|location|airplane_mode|mobile_data|notifications|storage|apps)\n- web_search: search the web; also factual questions, news, weather, how-to questions. query* (text)\n- navigate: directions / route to a place. destination* (text), mode (driving|walking|transit|bicycling)\n- add_note: save a note. text* (text)\n- unknown: chit-chat, unsupported tasks (payments, ordering, booking rides, smart home), gibberish, or commands missing required information. reason* (chit-chat|unsupported task|gibberish|missing duration|missing time|missing text|missing contact|missing query|missing app|missing destination; missing <first missing required entity> when a command lacks required info)\n\nRules:\n- time is 24-hour \"HH:MM\": 7pm -> \"19:00\", 7am -> \"07:00\", noon -> \"12:00\".\n- If am/pm is not said, alarms and wake-ups are in the morning.\n- duration_seconds is the total in seconds: 10 minutes -> 600, 1.5 hours -> 5400.\n- days: weekdays -> [\"mon\",\"tue\",\"wed\",\"thu\",\"fri\"], weekends -> [\"sat\",\"sun\"].\n- Only include optional entities the user actually mentioned.\n- Copy names, message text, queries and places from the command; drop filler like \"search for\", \"saying\", \"that\".\n- For questions, the query is the question itself.",
+  "fewshot": [
+    {
+      "role": "user",
+      "content": "set a timer for 10 minutes"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"set_timer\", \"entities\": {\"duration_seconds\": 600}}"
+    },
+    {
+      "role": "user",
+      "content": "set an alarm for 6:30 am called gym"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"set_alarm\", \"entities\": {\"time\": \"06:30\", \"label\": \"gym\"}}"
+    },
+    {
+      "role": "user",
+      "content": "remind me to buy milk tomorrow at 5pm"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"create_reminder\", \"entities\": {\"text\": \"buy milk\", \"date\": \"tomorrow\", \"time\": \"17:00\"}}"
+    },
+    {
+      "role": "user",
+      "content": "text Priya that I'll be there in 10 minutes"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"send_message\", \"entities\": {\"contact\": \"Priya\", \"text\": \"I'll be there in 10 minutes\"}}"
+    },
+    {
+      "role": "user",
+      "content": "play arijit singh songs on spotify"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"play_media\", \"entities\": {\"query\": \"arijit singh songs\", \"app\": \"spotify\"}}"
+    },
+    {
+      "role": "user",
+      "content": "turn off the torch"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"flashlight\", \"entities\": {\"state\": \"off\"}}"
+    },
+    {
+      "role": "user",
+      "content": "volume to 40 percent"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"set_volume\", \"entities\": {\"action\": \"set\", \"level\": 40}}"
+    },
+    {
+      "role": "user",
+      "content": "turn off wifi"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"open_setting\", \"entities\": {\"setting\": \"wifi\"}}"
+    },
+    {
+      "role": "user",
+      "content": "who won the world cup in 2011"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"web_search\", \"entities\": {\"query\": \"who won the world cup in 2011\"}}"
+    },
+    {
+      "role": "user",
+      "content": "take me to the airport"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"navigate\", \"entities\": {\"destination\": \"airport\"}}"
+    },
+    {
+      "role": "user",
+      "content": "book a table at a restaurant"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"unknown\", \"entities\": {\"reason\": \"unsupported task\"}}"
+    },
+    {
+      "role": "user",
+      "content": "how are you doing"
+    },
+    {
+      "role": "assistant",
+      "content": "{\"intent\": \"unknown\", \"entities\": {\"reason\": \"chit-chat\"}}"
+    }
+  ],
+  "finetune_system": "You are TinyIntent. Convert the user's phone command into one JSON object {\"intent\":...,\"entities\":{...}}. Intents: set_timer, set_alarm, create_reminder, send_message, call_contact, play_media, open_app, flashlight, set_volume, open_setting, web_search, navigate, add_note, unknown."
+}

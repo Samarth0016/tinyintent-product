@@ -1,0 +1,365 @@
+{
+  "version": 1,
+  "intents": {
+    "set_timer": {
+      "description": "start a countdown timer",
+      "entities": {
+        "duration_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "required": true,
+          "description": "total seconds"
+        },
+        "label": {
+          "type": "string"
+        }
+      }
+    },
+    "set_alarm": {
+      "description": "set an alarm clock",
+      "entities": {
+        "time": {
+          "type": "time",
+          "required": true
+        },
+        "label": {
+          "type": "string"
+        },
+        "days": {
+          "type": "array",
+          "items": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun"
+          ],
+          "description": "repeat days"
+        }
+      }
+    },
+    "create_reminder": {
+      "description": "remind the user about something later",
+      "entities": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "description": "what to remember"
+        },
+        "date": {
+          "type": "string",
+          "description": "today | tomorrow | weekday like monday | MM-DD"
+        },
+        "time": {
+          "type": "time"
+        },
+        "after_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 604800,
+          "description": "relative delay: in 30 minutes -> 1800"
+        }
+      }
+    },
+    "send_message": {
+      "description": "send a text / SMS / WhatsApp message",
+      "entities": {
+        "contact": {
+          "type": "string",
+          "required": true
+        },
+        "text": {
+          "type": "string",
+          "required": true,
+          "description": "message body"
+        },
+        "app": {
+          "type": "enum",
+          "values": [
+            "sms",
+            "whatsapp"
+          ]
+        }
+      }
+    },
+    "call_contact": {
+      "description": "phone call",
+      "entities": {
+        "contact": {
+          "type": "string",
+          "required": true
+        }
+      }
+    },
+    "play_media": {
+      "description": "play music, songs, videos, podcasts",
+      "entities": {
+        "query": {
+          "type": "string",
+          "required": true
+        },
+        "app": {
+          "type": "enum",
+          "values": [
+            "youtube",
+            "spotify"
+          ]
+        }
+      }
+    },
+    "open_app": {
+      "description": "open / launch an app",
+      "entities": {
+        "app": {
+          "type": "string",
+          "required": true,
+          "description": "lowercase app name"
+        }
+      }
+    },
+    "flashlight": {
+      "description": "flashlight / torch on or off",
+      "entities": {
+        "state": {
+          "type": "enum",
+          "values": [
+            "on",
+            "off"
+          ],
+          "required": true
+        }
+      }
+    },
+    "set_volume": {
+      "description": "change media volume",
+      "entities": {
+        "action": {
+          "type": "enum",
+          "values": [
+            "up",
+            "down",
+            "mute",
+            "unmute",
+            "set"
+          ],
+          "required": true
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "percent, only with action set"
+        }
+      }
+    },
+    "open_setting": {
+      "description": "open a settings page; also used for turning wifi, bluetooth, airplane mode, mobile data etc. on/off",
+      "entities": {
+        "setting": {
+          "type": "enum",
+          "values": [
+            "wifi",
+            "bluetooth",
+            "display",
+            "sound",
+            "battery",
+            "location",
+            "airplane_mode",
+            "mobile_data",
+            "notifications",
+            "storage",
+            "apps"
+          ],
+          "required": true
+        }
+      }
+    },
+    "web_search": {
+      "description": "search the web; also factual questions, news, weather, how-to questions",
+      "entities": {
+        "query": {
+          "type": "string",
+          "required": true
+        }
+      }
+    },
+    "navigate": {
+      "description": "directions / route to a place",
+      "entities": {
+        "destination": {
+          "type": "string",
+          "required": true
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "driving",
+            "walking",
+            "transit",
+            "bicycling"
+          ]
+        }
+      }
+    },
+    "add_note": {
+      "description": "save a note",
+      "entities": {
+        "text": {
+          "type": "string",
+          "required": true
+        }
+      }
+    },
+    "unknown": {
+      "description": "chit-chat, unsupported tasks (payments, ordering, booking rides, smart home), gibberish, or commands missing required information",
+      "entities": {
+        "reason": {
+          "type": "enum",
+          "values": [
+            "chit-chat",
+            "unsupported task",
+            "gibberish",
+            "missing duration",
+            "missing time",
+            "missing text",
+            "missing contact",
+            "missing query",
+            "missing app",
+            "missing destination"
+          ],
+          "required": true,
+          "description": "missing <first missing required entity> when a command lacks required info"
+        }
+      }
+    }
+  },
+  "rules": [
+    "time is 24-hour \"HH:MM\": 7pm -> \"19:00\", 7am -> \"07:00\", noon -> \"12:00\".",
+    "If am/pm is not said, alarms and wake-ups are in the morning.",
+    "duration_seconds is the total in seconds: 10 minutes -> 600, 1.5 hours -> 5400.",
+    "days: weekdays -> [\"mon\",\"tue\",\"wed\",\"thu\",\"fri\"], weekends -> [\"sat\",\"sun\"].",
+    "Only include optional entities the user actually mentioned.",
+    "Copy names, message text, queries and places from the command; drop filler like \"search for\", \"saying\", \"that\".",
+    "For questions, the query is the question itself."
+  ],
+  "finetune_system": "You are TinyIntent. Convert the user's phone command into one JSON object {\"intent\":...,\"entities\":{...}}. Intents: set_timer, set_alarm, create_reminder, send_message, call_contact, play_media, open_app, flashlight, set_volume, open_setting, web_search, navigate, add_note, unknown.",
+  "examples": [
+    {
+      "input": "set a timer for 10 minutes",
+      "output": {
+        "intent": "set_timer",
+        "entities": {
+          "duration_seconds": 600
+        }
+      }
+    },
+    {
+      "input": "set an alarm for 6:30 am called gym",
+      "output": {
+        "intent": "set_alarm",
+        "entities": {
+          "time": "06:30",
+          "label": "gym"
+        }
+      }
+    },
+    {
+      "input": "remind me to buy milk tomorrow at 5pm",
+      "output": {
+        "intent": "create_reminder",
+        "entities": {
+          "text": "buy milk",
+          "date": "tomorrow",
+          "time": "17:00"
+        }
+      }
+    },
+    {
+      "input": "text Priya that I'll be there in 10 minutes",
+      "output": {
+        "intent": "send_message",
+        "entities": {
+          "contact": "Priya",
+          "text": "I'll be there in 10 minutes"
+        }
+      }
+    },
+    {
+      "input": "play arijit singh songs on spotify",
+      "output": {
+        "intent": "play_media",
+        "entities": {
+          "query": "arijit singh songs",
+          "app": "spotify"
+        }
+      }
+    },
+    {
+      "input": "turn off the torch",
+      "output": {
+        "intent": "flashlight",
+        "entities": {
+          "state": "off"
+        }
+      }
+    },
+    {
+      "input": "volume to 40 percent",
+      "output": {
+        "intent": "set_volume",
+        "entities": {
+          "action": "set",
+          "level": 40
+        }
+      }
+    },
+    {
+      "input": "turn off wifi",
+      "output": {
+        "intent": "open_setting",
+        "entities": {
+          "setting": "wifi"
+        }
+      }
+    },
+    {
+      "input": "who won the world cup in 2011",
+      "output": {
+        "intent": "web_search",
+        "entities": {
+          "query": "who won the world cup in 2011"
+        }
+      }
+    },
+    {
+      "input": "take me to the airport",
+      "output": {
+        "intent": "navigate",
+        "entities": {
+          "destination": "airport"
+        }
+      }
+    },
+    {
+      "input": "book a table at a restaurant",
+      "output": {
+        "intent": "unknown",
+        "entities": {
+          "reason": "unsupported task"
+        }
+      }
+    },
+    {
+      "input": "how are you doing",
+      "output": {
+        "intent": "unknown",
+        "entities": {
+          "reason": "chit-chat"
+        }
+      }
+    }
+  ]
+}

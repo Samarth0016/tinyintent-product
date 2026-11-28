@@ -1,0 +1,97 @@
+import { useEffect, useRef } from 'react';
+import { Linking } from 'react-native';
+import Actions from '../modules/tinyintent-actions';
+import { runEval } from './core/eval';
+import { DECODE_MODES, bench, loadModel, type DecodeMode } from './core/llm';
+import { MODELS, findModel } from './core/models';
+import { enqueueLogged, runCommand, type RunResult } from './core/pipeline';
+
+// FR-40: the research deep links, driven from the PC by tinyintent/scripts/ti.sh and run_evals.sh. Parameters,
+// defaults and [tinyintent] log lines (FR-41) match the research dev app at commit d7ba90f exactly.
+//   adb shell am start -a android.intent.action.VIEW -d "tinyintent://parse?text=torch%20on&model=qwen2.5-0.5b-ft&exec=1" com.tinyintent.app
+//   adb shell am start -a android.intent.action.VIEW -d "tinyintent://eval?models=all&threads=6&mode=auto" com.tinyintent.app
+//   adb shell am start -a android.intent.action.VIEW -d "tinyintent://bench?model=qwen2.5-0.5b-ft&threads=2,4,6,8" com.tinyintent.app
+
+export type ResearchHooks = { status: (s: string) => void; result: (r: RunResult) => void };
+
+/** A dark screen puts the work on the little cores (~3x slower), so long runs keep it on. */
+async function screenOn<T>(fn: () => Promise<T>): Promise<T> {
+  Actions.keepScreenOn(true);
+  try {
+    return await fn();
+  } finally {
+    Actions.keepScreenOn(false);
+  }
+}
+
+function handle(url: string, ui: ResearchHooks) {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return;
+  }
+  const q = (k: string) => u.searchParams.get(k);
+  const threads = Number(q('threads')) || 6;
+  // mode: auto | free | constrained, or a comma list for eval (default eval: free,constrained)
+  const modes = (q('mode') ?? '').split(',').filter((x): x is DecodeMode => DECODE_MODES.includes(x as DecodeMode));
+  const failed = () => ui.status('A research run failed. See the [tinyintent] error line.');
+
+  if (u.host === 'parse') {
+    ui.status('Running a command from the PC…');
+    const exec = q('exec') === '1';
+    runCommand(q('text') ?? '', { model: findModel(q('model')), threads, mode: modes[0] ?? 'auto', exec }).then(ui.result, failed);
+  }
+
+  if (u.host === 'eval') {
+    const ids = q('models');
+    const models = !ids || ids === 'all' ? MODELS : MODELS.filter((m) => ids.split(',').includes(m.id));
+    const evalModes: DecodeMode[] = modes.length ? modes : ['free', 'constrained'];
+    const runs = models.flatMap((m) => evalModes.map((mode) => ({ m, mode })));
+    ui.status('Eval queued…');
+    enqueueLogged(() =>
+      screenOn(async () => {
+        for (const r of runs) {
+          ui.status(`Eval ${r.m.label} - ${r.mode} - ${threads} threads`);
+          const s = await runEval(r.m, r.mode, threads, (done, total, last) =>
+            ui.status(`Eval ${r.m.label} - ${r.mode}: ${done}/${total}, last ${last?.latencyMs ?? 0} ms`),
+          );
+          console.log(`[tinyintent] eval ${JSON.stringify(s)}`);
+        }
+        ui.status('Eval finished');
+        console.log('[tinyintent] eval-done');
+      }),
+    ).catch(failed);
+  }
+
+  if (u.host === 'bench') {
+    const m = findModel(q('model'));
+    const list = (q('threads') ?? '2,4,6,8').split(',').map(Number);
+    ui.status('Bench queued…');
+    enqueueLogged(() =>
+      screenOn(async () => {
+        for (const t of list) {
+          await loadModel(m, t);
+          ui.status(`Benchmarking ${m.label} @ ${t} threads…`);
+          const b = await bench();
+          console.log(`[tinyintent] bench-raw ${JSON.stringify(b)}`);
+          console.log(`[tinyintent] bench ${JSON.stringify({ model: m.id, threads: t, pp: b.speedPp, tg: b.speedTg })}`);
+        }
+        ui.status('Bench finished');
+        console.log('[tinyintent] bench-done');
+      }),
+    ).catch(failed);
+  }
+}
+
+/** Listens for tinyintent:// links, including the one that cold-started the app. */
+export function useResearchLinks(ui: ResearchHooks) {
+  const hooks = useRef(ui);
+  hooks.current = ui;
+  useEffect(() => {
+    const open = (url: string | null) => url && handle(url, hooks.current);
+    Linking.getInitialURL().then(open);
+    const sub = Linking.addEventListener('url', (e) => open(e.url));
+    return () => sub.remove();
+  }, []);
+}

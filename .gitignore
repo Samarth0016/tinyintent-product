@@ -1,0 +1,4 @@
+*.gguf
+.DS_Store
+.claude/settings.local.json
+app/modules/*/android/build/
