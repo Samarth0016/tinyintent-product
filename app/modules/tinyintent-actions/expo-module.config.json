@@ -1,6 +1,6 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["expo.modules.tinyintentactions.TinyIntentActionsModule"]
+    "modules": ["expo.modules.tinyintentactions.TinyIntentActionsModule", "expo.modules.tinyintentactions.ModelPackModule"]
   }
 }

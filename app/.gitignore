@@ -39,3 +39,10 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# The language model (379 MB) never goes into git: it ships as a Play asset pack (plugins/with-model-pack.js)
+*.gguf
+
+# Gradle state from scripts/bundletool (RELEASE_PLAN.md Phase 10)
+scripts/bundletool/.gradle/
+scripts/bundletool/build/

@@ -17,9 +17,11 @@ import type { IconName } from '../art';
 import { ResultCard, faceFor, failure, type Face } from '../cards';
 import type { ActionResult, Source } from '../core/actions';
 import { matchContacts, type Contact } from '../core/contacts';
-import { DEFAULT_THREADS, findModel } from '../core/models';
+import { DEFAULT_MODEL, DEFAULT_THREADS, findModel } from '../core/models';
 import { pickContact, runCommand, type RunResult } from '../core/pipeline';
 import { Orb, OrbMark } from '../orb';
+import { allowMobileData, getModelAgain, retryModel, useReadiness, type Readiness } from '../readiness';
+import { reportWrong } from '../report';
 import { useResearchLinks } from '../research';
 import { useSettings } from '../store';
 import { theme, type Mood } from '../theme';
@@ -30,7 +32,6 @@ import { downloadPack, ensureMic, listen, speak, stopSpeaking, type Heard, type 
 // timer card and a happy face, hear "Timer set for 5 minutes." Typing in the field does the same without the voice.
 // The bubble's mood always says what the app is doing (Claude Design "Home, every state" and "System moments").
 
-export type Phase = 'loading' | 'ready' | 'missing' | 'broken';
 type Via = Source;
 type Shown = { face: Face; say: string; input: string; result?: RunResult; via: Via; submittedAt: number; asrMs?: number };
 type Notice = { kind: 'cantHear' | 'micBroken' | 'micOff' | 'info'; icon: IconName; title?: string; text: string; action?: { label: string; run: () => void } };
@@ -40,10 +41,30 @@ const IDLE = 'Works offline. Nothing leaves this phone.';
 const MODEL_FAILED = 'Something went wrong on my side. Please try again.';
 const SAMPLES = ['set a timer for 5 minutes', 'turn on the flashlight', 'remind me tomorrow at 9am to call the bank'];
 const MIC_OFF: Notice = { kind: 'micOff', icon: 'micOff', text: 'Microphone access is off. You can type instead.' };
-const MODEL_NOTICE: Record<'missing' | 'broken', Notice> = {
-  missing: { kind: 'info', icon: 'box', title: 'The language model isn’t on this phone yet.', text: 'Typing and voice won’t work until it is.' },
-  broken: { kind: 'info', icon: 'box', title: 'I couldn’t start the language model.', text: 'Please restart the app.' },
-};
+const MODEL_SIZE = `${Math.round((DEFAULT_MODEL.bytes ?? 0) / 1e6)} MB`;
+
+/** Plan 6: what the user waits for while the model isn't ready, and the one thing they can do about it. */
+export function modelNotice(m: Readiness): Notice | null {
+  const box = { kind: 'info' as const, icon: 'box' as const };
+  switch (m.phase) {
+    case 'downloading': {
+      const pct = m.progress !== undefined ? ` · ${Math.round(m.progress * 100)}%` : '';
+      return { ...box, icon: 'download', title: 'Getting the language model ready', text: `${MODEL_SIZE}${pct}. It downloads once; after that everything works offline.` };
+    }
+    case 'waitingWifi':
+      return { ...box, icon: 'download', title: 'Waiting for Wi-Fi', text: `The language model (${MODEL_SIZE}) downloads once, on Wi-Fi.`, action: { label: 'Use mobile data', run: allowMobileData } };
+    case 'removed':
+      return { ...box, title: 'The language model is deleted.', text: `Typing and voice need it. Getting it again downloads ${MODEL_SIZE} once.`, action: { label: 'Get model again', run: getModelAgain } };
+    case 'missing':
+      return { ...box, title: 'The language model isn’t on this phone yet.', text: 'Typing and voice won’t work until it is.' };
+    case 'broken':
+      if (m.why === 'check') return { ...box, title: 'The language model file is damaged.', text: `Getting it again (${MODEL_SIZE}) fixes it.`, action: { label: 'Get model again', run: retryModel } };
+      if (m.why === 'storage') return { ...box, title: 'Not enough space for the language model.', text: `It needs ${MODEL_SIZE}. Free up some space, then try again.`, action: { label: 'Try again', run: retryModel } };
+      if (m.why === 'download') return { ...box, title: 'The language model didn’t finish downloading.', text: 'Check the connection, then try again.', action: { label: 'Try again', run: retryModel } };
+      return { ...box, title: 'I couldn’t start the language model.', text: 'Please restart the app.' };
+  }
+  return null;
+}
 
 function heardNotice({ error, quiet }: Exclude<Heard, { text: string }>): Notice | null {
   if (error === 'aborted') return null;
@@ -54,7 +75,6 @@ function heardNotice({ error, quiet }: Exclude<Heard, { text: string }>): Notice
 }
 
 type HomeProps = {
-  phase: Phase;
   voice: VoiceState;
   setVoice: (v: VoiceState) => void;
   /** Home stays mounted under the other screens so research links and the last card survive. */
@@ -63,8 +83,10 @@ type HomeProps = {
   onNotes: () => void;
 };
 
-export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: HomeProps) {
+export function Home({ voice, setVoice, hidden, onSettings, onNotes }: HomeProps) {
   const settings = useSettings();
+  const model = useReadiness();
+  const phase = model.phase;
   const reduce = useReduceMotion();
   const animate = !reduce && !hidden;
   const { fontScale } = useWindowDimensions();
@@ -130,7 +152,9 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
       setCommand(`${r.input} `);
       input.current?.focus();
     }
-    if (face.tone === 'unclear' || face.tone === 'warn') holdMood('confused', 1500);
+    // Plan 8.7: a safety card never gets the Done hop or the Confused wobble; the orb goes Caring instead (below).
+    if (r.action?.view?.safety) holdMood(null);
+    else if (face.tone === 'unclear' || face.tone === 'warn') holdMood('confused', 1500);
     else if (face.tone === 'done' || face.tone === 'ready' || face.tone === 'saved') holdMood('done', 1000);
     else holdMood(null);
     // FR-24: speak only answers to spoken commands, and only if spoken answers are on (FR-32).
@@ -165,13 +189,17 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
     setAfter({ icon: 'phone', label: 'Call', tone: 'plain', sentence });
     setCommand(r.input);
   };
+  // Plan 8.2 (reminders) and 8.8 (alarms).
   const undo = (r: RunResult, fn: () => ActionResult) => {
     const res = fn();
     console.log(`[ti-stage] undo ${JSON.stringify({ input: r.input, ok: res.ok })}`);
-    setAfter(res.ok ? { icon: 'calendar', label: 'Reminder', tone: 'plain', sentence: res.message } : failure(res.message));
+    const alarm = r.parse.parsed?.intent === 'set_alarm';
+    const face: Face = alarm ? { icon: 'alarm', label: 'Alarm', tone: 'plain', sentence: res.message } : { icon: 'calendar', label: 'Reminder', tone: 'plain', sentence: res.message };
+    setAfter(res.ok ? face : failure(res.message));
   };
 
-  const usable = phase === 'loading' || phase === 'ready';
+  // Typing while the model loads or is checked waits in the parse queue (FR-5); anything else has no model to use.
+  const usable = phase === 'loading' || phase === 'verifying' || phase === 'ready';
 
   const submit = (text: string, via: Via, asrMs?: number) => {
     const t = text.trim();
@@ -263,12 +291,15 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
   };
 
   // ----- what the screen shows, from the state above -----
-  const noModel = phase === 'missing' || phase === 'broken';
+  const noModel = !usable;
+  const waiting = phase === 'downloading' || phase === 'waitingWifi';
   const tone = (after ?? shown?.face)?.tone;
   const asking = tone === 'ask';
   const picking = tone === 'pick';
   const typingOnly = voice.kind === 'unsupported' || micDenied;
   const silent = notice?.kind === 'cantHear' || notice?.kind === 'micBroken';
+  // Plan 8.7, canvas "Safety moments": while the Support or Emergency card shows, the bubble steps back.
+  const safety = after ? undefined : (shown?.result?.action?.view?.safety as 'crisis' | 'emergency' | undefined);
   const packNotice: Notice | null =
     voice.kind === 'needs-pack' && !shown && !listening && !busy
       ? {
@@ -279,21 +310,23 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
           action: { label: 'Download offline voice', run: getPack },
         }
       : null;
-  const shownNotice = noModel ? MODEL_NOTICE[phase] : (notice ?? packNotice);
+  const shownNotice = noModel ? modelNotice(model) : (notice ?? packNotice);
 
   let mood: Mood = 'idle';
-  if (noModel) mood = 'noVoice';
+  if (waiting) mood = 'waking';
+  else if (noModel) mood = 'noVoice';
   else if (listening) mood = 'listening';
   else if (busy) mood = 'thinking';
   else if (silent) mood = 'cantHear';
+  else if (safety) mood = 'caring'; // also while the answer is spoken: no talking mouth, no smile
   else if (hold) mood = hold;
   else if (speaking) mood = 'speaking';
   else if (asking || picking) mood = 'asking';
-  else if (phase === 'loading' || voice.kind === 'checking' || voice.kind === 'needs-pack') mood = 'waking';
+  else if (phase === 'loading' || phase === 'verifying' || voice.kind === 'checking' || voice.kind === 'needs-pack') mood = 'waking';
   else if (typingOnly) mood = 'noVoice';
 
   const O = theme.orb.size;
-  const orbSize = asking || picking || keyboard || fontScale >= 1.6 ? O.compact : noModel || typingOnly ? O.small : O.full;
+  const orbSize = asking || picking || keyboard || fontScale >= 1.6 || safety ? O.compact : noModel || typingOnly ? O.small : O.full;
 
   let hint = '';
   if (!keyboard && !noModel && phase === 'ready' && !busy) {
@@ -302,6 +335,7 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
     else if (silent) hint = 'Tap to try again';
     else if (voice.kind === 'needs-pack') hint = 'Get offline voice (one-time download)';
     else if (voice.kind === 'ready' && !micDenied && !asking) hint = 'Tap to speak';
+    if (safety && !listening && !speaking) hint = ''; // no nudge under a safety card
   }
 
   let status = '';
@@ -313,6 +347,7 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
     status = 'Thinking…';
     statusColor = c.think;
   } else if (phase === 'loading') status = 'Getting ready…';
+  else if (phase === 'verifying') status = 'Checking the language model…';
   else if (!noModel && !shown && !silent) status = voice.kind === 'unsupported' ? voice.why : IDLE;
 
   const big = listening ? heard : busy ? pending : '';
@@ -384,6 +419,12 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
             <Text style={s.sayText}>{shown?.say}</Text>
           </View>
         )}
+        {/* Not under the Support card: it would feel clinical there, and Save would keep the disclosure in a file. */}
+        {r && !listening && !busy && safety !== 'crisis' && (
+          <Pressable onPress={() => reportWrong(r)} style={s.report} accessibilityRole="button" accessibilityHint="Saves this command on the phone, so you can share it">
+            <Text style={s.reportText}>Wrong result?</Text>
+          </Pressable>
+        )}
         {settings.showDetails && r && !listening && (
           <Text style={s.mono}>
             {r.parse.parsed ? JSON.stringify(r.parse.parsed) : r.parse.text}
@@ -420,7 +461,7 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
           level={level}
           animate={animate}
           onPress={onOrb}
-          disabled={noModel || phase === 'loading' || voice.kind === 'checking' || (busy && !listening)}
+          disabled={phase !== 'ready' || voice.kind === 'checking' || (busy && !listening)}
           label={voice.kind === 'needs-pack' ? 'Download offline voice' : picking ? 'Say the name' : undefined}
         />
         {!!hint && <Text style={[s.hint, { marginTop: -Math.round(orbSize * 0.22) }]}>{hint}</Text>}
@@ -606,6 +647,8 @@ const s = StyleSheet.create({
   cancelText: { fontFamily: F.textBold, fontSize: F.label, color: c.onAccent },
   undo: { alignSelf: 'flex-start', minHeight: theme.touch, justifyContent: 'center' },
   undoText: { fontFamily: F.textBold, fontSize: F.label, color: c.accent },
+  report: { alignSelf: 'flex-end', minHeight: theme.touch, justifyContent: 'center', paddingHorizontal: theme.space.xs },
+  reportText: { fontFamily: F.textMedium, fontSize: F.small, color: c.muted, textDecorationLine: 'underline' },
   dev: { fontFamily: F.mono, fontSize: 12, color: c.muted },
   chips: { marginTop: 'auto', gap: 10, paddingBottom: theme.space.xs },
   chipsTitle: { fontFamily: F.textBold, fontSize: F.small, color: c.muted },

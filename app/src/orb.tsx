@@ -25,9 +25,10 @@ export const ORB_LABEL: Record<Mood, string> = {
   confused: 'Speak a command',
   cantHear: 'Try again',
   noVoice: 'Voice is not available on this phone. Type instead',
+  caring: 'Speak a command',
 };
 
-type Eyes = 'closed' | 'pill' | 'big' | 'focus' | 'happy' | 'curious' | 'puzzled' | 'squeeze' | 'lid';
+type Eyes = 'closed' | 'pill' | 'big' | 'focus' | 'happy' | 'curious' | 'puzzled' | 'squeeze' | 'lid' | 'soft';
 type Mouth = 'smile' | 'open' | 'flat' | 'o' | 'slant' | null;
 const FACE: Record<Mood, { eyes: Eyes; mouth: Mouth; brow?: 'L' | 'R'; cheeks?: boolean; hands?: boolean }> = {
   waking: { eyes: 'closed', mouth: null },
@@ -40,6 +41,8 @@ const FACE: Record<Mood, { eyes: Eyes; mouth: Mouth; brow?: 'L' | 'R'; cheeks?: 
   confused: { eyes: 'puzzled', mouth: 'slant', brow: 'L' },
   cantHear: { eyes: 'squeeze', mouth: 'flat', hands: true },
   noVoice: { eyes: 'lid', mouth: null },
+  // Safety moments (canvas "Safety moments"): soft eyes looking up at the card, no mouth. Never a smile there.
+  caring: { eyes: 'soft', mouth: null },
 };
 /** The still pose of the tilt group (rotation in degrees, translateY as a share of the body height). */
 const POSE: Partial<Record<Mood, { rot?: number; sx?: number; sy?: number; ty?: number }>> = {
@@ -47,9 +50,12 @@ const POSE: Partial<Record<Mood, { rot?: number; sx?: number; sy?: number; ty?: 
   done: { ty: -0.06, sx: 1.05, sy: 0.95 },
   asking: { rot: -9 },
   confused: { rot: 6 },
+  caring: { rot: -4 }, // a slight, attentive head tilt
 };
 const BREATHES = new Set<Mood>(['idle', 'speaking', 'asking']);
-const BLINKS = new Set<Mood>(['idle', 'speaking', 'asking']);
+const BLINKS = new Set<Mood>(['idle', 'speaking', 'asking', 'caring']);
+/** Slow, shallow breathing (6 s cycle, no float): resting for No voice, calming for Caring. */
+const BREATHES_SLOW = new Set<Mood>(['noVoice', 'caring']);
 
 type Props = {
   mood: Mood;
@@ -169,7 +175,7 @@ export function Orb({ mood, size = O.size.full, level = 0, animate = true, onPre
     };
     const timers: ReturnType<typeof setTimeout>[] = [];
     if (BREATHES.has(mood)) run(loopOf(v.breathe, MO.breathe / 2));
-    if (mood === 'noVoice') run(loopOf(v.breathe, MO.breatheSlow / 2));
+    if (BREATHES_SLOW.has(mood)) run(loopOf(v.breathe, MO.breatheSlow / 2));
     if (mood === 'thinking') {
       v.pulse.setValue(0);
       run(loopOf(v.pulse, MO.glow / 2));
@@ -236,7 +242,7 @@ export function Orb({ mood, size = O.size.full, level = 0, animate = true, onPre
 
   const d = useMemo(() => {
     const lvScale = v.level.interpolate({ inputRange: [0, 10], outputRange: [1, 1.12] });
-    const slow = mood === 'noVoice';
+    const slow = BREATHES_SLOW.has(mood);
     return {
       glowOpacity: v.pulse.interpolate({ inputRange: [0, 1], outputRange: [m.glow * 0.65, m.glow] }),
       glowScale: v.level.interpolate({ inputRange: [0, 10], outputRange: [1, 1.2] }),
@@ -375,6 +381,13 @@ function Face({ mood, S, H, blink, mouth }: { mood: Mood; S: number; H: number; 
     case 'pill':
       eyes.push(pill(L, ey, pw, ph, 'l'), pill(R, ey, pw, ph, 'r'));
       break;
+    case 'soft': {
+      // Shorter than the idle pills (calmer, less wide-eyed) and lifted a little: looking up at the card above.
+      const h = S * 0.115;
+      const y = ey - S * 0.012;
+      eyes.push(pill(L, y, pw, h, 'l'), pill(R, y, pw, h, 'r'));
+      break;
+    }
     case 'big': {
       const y = ey - S * 0.015;
       eyes.push(pill(L, y, S * 0.105, S * 0.16, 'l'), pill(R, y, S * 0.105, S * 0.16, 'r'));

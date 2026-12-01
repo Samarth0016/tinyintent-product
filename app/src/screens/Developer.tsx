@@ -5,13 +5,14 @@ import { DEFAULT_THREADS, MODELS, findModel, installedModels } from '../core/mod
 import { runCommand, type RunResult } from '../core/pipeline';
 import { useDevLog } from '../devlog';
 import { benchBatch, evalBatch } from '../research';
-import { setSettings, useSettings } from '../store';
+import { LOCAL_BUILD, setSettings, useSettings } from '../store';
 import { theme } from '../theme';
 import { Block, Button, Chips, P, Screen, Toggle } from '../ui';
 import type { VoiceState } from '../voice';
 
 // FR-33: the research functions of the old dev app, behind a long-press on the version in About. The everyday user
-// never needs anything here. Deep links (FR-40) still work without this screen. Same tokens, plainly utilitarian.
+// never needs anything here. The long-press also turns on Developer mode (plan 1.1), which deep links (FR-40) need
+// outside a local build; it can be turned off at the top. Same tokens, plainly utilitarian.
 
 const THREADS = [2, 4, 6, 8];
 
@@ -40,6 +41,17 @@ export function DeveloperScreen({ onBack, voice }: { onBack: () => void; voice: 
 
   return (
     <Screen title="Developer" onBack={onBack} gap={20}>
+      {LOCAL_BUILD ? (
+        <P muted>Local build: research links and full logs are always on.</P>
+      ) : (
+        <Toggle
+          boxed
+          label="Developer mode"
+          hint="Research links (tinyintent://) and full logs, which include what you say and type. Turn it off when you're done."
+          value={settings.developer}
+          onChange={(v) => setSettings({ developer: v })}
+        />
+      )}
       <Block title="Model">
         <Chips
           items={MODELS.map((m) => ({ key: m.id, label: `${m.label}${installed.has(m.file) ? '' : ' (missing)'}` }))}

@@ -2,6 +2,7 @@ import { Alert, Linking, PermissionsAndroid } from 'react-native';
 import Actions from '../../modules/tinyintent-actions';
 import { getSettings, setSettings } from '../store';
 import { autoDialable, CLEAR_TIER, matchContactsTiered, type Contact } from './contacts';
+import { HELPLINE, safetyRule, type SafetyRule } from './safety';
 import { CAL_DAY, clockTime, dayPhrase, hm, reminderStart, repeatPhrase, spokenDuration } from './time';
 import type { Parsed } from './validate';
 
@@ -26,17 +27,28 @@ type FollowUp = { countdown?: { seconds: number; run: () => Promise<ActionResult
 
 /** Where a command came from. Only the user's own voice or typing may run hands-free (plan 8.4); links never do. */
 export type Source = 'voice' | 'text' | 'link';
-/** `retried`: the model's first answer failed validation and was redone with the grammar (auto mode). */
-export type RunContext = { source?: Source; retried?: boolean };
+/**
+ * `retried`: the model's first answer failed validation and was redone with the grammar (auto mode).
+ * `input`: what the user said or typed, for the plan 8.7 safety rules (safety.ts).
+ */
+export type RunContext = { source?: Source; retried?: boolean; input?: string };
 const handsFree = (ctx: RunContext) => (ctx.source === 'voice' || ctx.source === 'text') && !ctx.retried;
 
 export const CALL_COUNTDOWN_S = 3;
+/** Plan 8.8: above this media volume (percent), ask first, to protect hearing with headphones. */
+export const VOLUME_CAP = 80;
 
 /** A failure with a sentence written for the user (NFR-11). Anything else thrown is a bug and gets the generic one. */
 export class Sorry extends Error {}
 /** Several contacts fit the name; ask instead of guessing (FR-25). */
 class Choose {
-  constructor(readonly name: string, readonly choices: Contact[]) {}
+  // Plain fields, not constructor shorthand: Node's type stripping (test/actions.test.mts) can't run the shorthand.
+  readonly name: string;
+  readonly choices: Contact[];
+  constructor(name: string, choices: Contact[]) {
+    this.name = name;
+    this.choices = choices;
+  }
 }
 const SOMETHING_WRONG = "That didn't work on this phone. Please try again.";
 
@@ -156,7 +168,15 @@ const handlers: Record<string, (e: E, pick: Contact | undefined, ctx: RunContext
     const days = Array.isArray(e.days) ? e.days.map((d: string) => CAL_DAY[d]) : null;
     Actions.setAlarm(h, m, e.label ?? null, days, true);
     const repeat = repeatPhrase(e.days);
-    return { message: `Alarm set for ${clockTime(h, m)}${repeat ? ` ${repeat}` : ''}.`, view: { clock: clockTime(h, m), repeat } };
+    return {
+      message: `Alarm set for ${clockTime(h, m)}${repeat ? ` ${repeat}` : ''}.`,
+      view: { clock: clockTime(h, m), repeat },
+      // Plan 8.8: there's no API to delete an alarm, only to ask the Clock app to dismiss it.
+      undo: () =>
+        Actions.dismissAlarm(h, m)
+          ? { ok: true, message: `Asked your Clock app to turn off the ${clockTime(h, m)} alarm.` }
+          : { ok: false, message: "Your Clock app can't do that from here. You can turn the alarm off there." },
+    };
   },
   async create_reminder(e, _pick, ctx) {
     const { begin, allDay } = reminderStart(e);
@@ -237,6 +257,13 @@ const handlers: Record<string, (e: E, pick: Contact | undefined, ctx: RunContext
     return { message: `Flashlight ${e.state}.` };
   },
   async set_volume(e) {
+    // Plan 8.8: going above the cap asks first ("up" raises two steps).
+    const now = Actions.getVolume();
+    const target = e.action === 'set' ? (e.level ?? 50) : e.action === 'up' ? now.pct + 2 * now.step : 0;
+    if (target > VOLUME_CAP && target > now.pct) {
+      const yes = await ask('Turn the volume up that high?', 'Loud sound can hurt your hearing, especially with headphones.', 'Turn it up', 'Not now');
+      if (!yes) return { message: `Volume left at ${now.pct}%.`, view: { pct: now.pct } };
+    }
     const pct = Actions.setVolume(e.action, e.level ?? 50);
     const what = { up: 'turned up', down: 'turned down', mute: 'muted', unmute: 'unmuted', set: 'set' }[e.action as string];
     return { message: `Volume ${what}${e.action === 'mute' ? '' : `, now ${pct}%`}.`, view: { pct } };
@@ -285,17 +312,35 @@ export const UNKNOWN: Record<string, string> = {
 };
 
 /**
+ * Plan 8.7: an emergency opens the dialer with the number filled in; a crisis shows the Tele-MANAS card, whose button
+ * opens the dialer. Neither dials by itself. The spoken sentence avoids reading numbers out.
+ */
+async function safetyAction(rule: SafetyRule): Promise<Done> {
+  if (rule.kind === 'emergency') {
+    await dial(rule.number);
+    return { message: 'The emergency number is ready. Tap Call.', view: { safety: 'emergency', number: rule.number } };
+  }
+  return {
+    message: "You don't have to go through this alone. At Tele-MANAS, a trained counsellor will listen, free, day or night. Tap Call when you're ready.",
+    view: { safety: 'crisis', number: HELPLINE },
+  };
+}
+
+/**
  * Runs the handler for an already-validated parse; `pick` is the contact chosen from a picker. Never throws.
  * Without a `source` (or from a link) nothing runs hands-free: calls open the dialer, reminders the editor.
+ * The plan 8.7 safety rules go first, on the user's own words (`ctx.input`).
  */
 export async function execute(p: Parsed, pick?: Contact, ctx: RunContext = {}): Promise<ActionResult> {
   try {
-    const done = await handlers[p.intent](p.entities, pick, ctx);
+    const rule = !pick && ctx.input !== undefined ? safetyRule(ctx.input, p.intent, p.entities) : null;
+    const done = rule ? await safetyAction(rule) : await handlers[p.intent](p.entities, pick, ctx);
     return { ok: true, ...done };
   } catch (err) {
     if (err instanceof Choose) return { ok: true, message: `Which ${err.name}?`, choices: err.choices };
     if (err instanceof Sorry) return { ok: false, message: err.message };
-    console.log(`[ti-debug] action ${p.intent} threw: ${err instanceof Error ? err.message : String(err)}`);
+    // `detail` can hold a URL with the message text; devlog.ts drops it outside full logs (plan 1.2).
+    console.log(`[ti-debug] action ${JSON.stringify({ intent: p.intent, detail: err instanceof Error ? err.message : String(err) })}`);
     return { ok: false, message: SOMETHING_WRONG };
   }
 }

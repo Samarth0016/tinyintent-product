@@ -1,0 +1,29 @@
+// Runs bundletool for RELEASE_PLAN.md Phases 4, 5 and 10 (local Play Asset Delivery testing), with nothing new to
+// download: it is the bundletool AGP 8.12 already uses for bundleRelease, taken from the Gradle cache (--offline),
+// with its dependencies pinned to the versions AGP itself resolved. A dev tool only; the app doesn't depend on it.
+// If AGP is upgraded and --offline fails, update the versions below to what ~/.gradle/caches holds.
+//
+// From app/android (PowerShell, JAVA_HOME = JDK 17); arguments are separated by ";;":
+//   .\gradlew.bat -p ..\scripts\bundletool bt --offline -q "-PbtArgs=dump;;manifest;;--bundle=app\build\outputs\bundle\release\app-release.aab;;--module=model_pack"
+//   .\gradlew.bat -p ..\scripts\bundletool bt --offline -q "-PbtArgs=build-apks;;--bundle=<aab>;;--output=<x.apks>;;--local-testing;;--aapt2=<sdk>\build-tools\36.0.0\aapt2.exe;;--ks=app\debug.keystore;;--ks-pass=pass:android;;--ks-key-alias=androiddebugkey;;--key-pass=pass:android"
+//   .\gradlew.bat -p ..\scripts\bundletool bt --offline -q "-PbtArgs=install-apks;;--apks=<x.apks>;;--adb=<sdk>\platform-tools\adb.exe"
+// install-apks copies the pack with ddmlib, which is slow (about 10 minutes for 398 MB over USB).
+plugins { id 'java' }
+repositories { google(); mavenCentral() }
+configurations.all {
+  resolutionStrategy {
+    force 'com.android.tools.build:aapt2-proto:8.12.0-13700139'
+    force 'com.google.guava:guava:33.3.1-jre'
+    force 'com.google.protobuf:protobuf-java:3.25.5'
+    force 'com.google.protobuf:protobuf-java-util:3.25.5'
+  }
+}
+dependencies {
+  implementation 'com.android.tools.build:bundletool:1.18.1'
+  implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.1.20' // ddmlib (install-apks) needs it
+}
+tasks.register('bt', JavaExec) {
+  classpath = sourceSets.main.runtimeClasspath
+  mainClass = 'com.android.tools.build.bundletool.BundleToolMain'
+  args = (project.findProperty('btArgs') ?: 'version').toString().split(';;').toList()
+}

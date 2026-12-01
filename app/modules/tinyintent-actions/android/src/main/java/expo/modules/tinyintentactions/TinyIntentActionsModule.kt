@@ -23,6 +23,9 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
+import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -62,6 +65,18 @@ class TinyIntentActionsModule : Module() {
 
     Function("externalFilesDir") { filesBase().absolutePath }
 
+    // Plan 1.1: true when the installed APK is signed with the Android debug key, i.e. built on the PC (the A32
+    // research phone). An APK installed from Play carries Google's app signing key, so this is false there.
+    Function("debugSigned") {
+      val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+      val signers = info.signingInfo?.apkContentsSigners ?: return@Function false
+      val x509 = CertificateFactory.getInstance("X.509")
+      signers.any { sig ->
+        val cert = x509.generateCertificate(sig.toByteArray().inputStream()) as X509Certificate
+        cert.subjectX500Principal.name.contains("CN=Android Debug")
+      }
+    }
+
     Function("setTimer") { seconds: Int, label: String?, skipUi: Boolean ->
       start(Intent(AlarmClock.ACTION_SET_TIMER).apply {
         putExtra(AlarmClock.EXTRA_LENGTH, seconds)
@@ -79,6 +94,21 @@ class TinyIntentActionsModule : Module() {
         if (!label.isNullOrBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label)
         if (!days.isNullOrEmpty()) putExtra(AlarmClock.EXTRA_DAYS, ArrayList(days))
       })
+    }
+
+    // Plan 8.8: Undo on the alarm card. Asks the Clock app to dismiss the alarm at that time (24-hour). False when no
+    // Clock app handles it; Clocks may also show their own screen or refuse an alarm that isn't due soon.
+    Function("dismissAlarm") { hour: Int, minute: Int ->
+      try {
+        start(Intent(AlarmClock.ACTION_DISMISS_ALARM).apply {
+          putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
+          putExtra(AlarmClock.EXTRA_HOUR, hour)
+          putExtra(AlarmClock.EXTRA_MINUTES, minute)
+        })
+        true
+      } catch (_: ActivityNotFoundException) {
+        false
+      }
     }
 
     Function("insertCalendarEvent") { title: String, beginMs: Double, allDay: Boolean ->
@@ -181,6 +211,13 @@ class TinyIntentActionsModule : Module() {
       Math.round(am.getStreamVolume(s) * 100f / am.getStreamMaxVolume(s))
     }
 
+    // Plan 8.8: the media volume now, in percent, and how much one volume step is (so JS can tell where "up" lands).
+    Function("getVolume") {
+      val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+      val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+      mapOf("pct" to Math.round(am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max), "step" to 100.0 / max)
+    }
+
     // Open a URL in a specific app when installed (e.g. Maps, YouTube), otherwise let Android pick.
     Function("openUrl") { url: String, packageName: String? ->
       val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -228,6 +265,28 @@ class TinyIntentActionsModule : Module() {
     Function("readFile") { relativePath: String ->
       val f = File(filesBase(), relativePath)
       if (f.exists()) f.readText() else null
+    }
+
+    // Plan 2.3/3: size and last-modified time of a file by absolute path (the model may live outside filesBase()),
+    // or null if there is no such file.
+    Function("fileInfo") { path: String ->
+      val f = File(path)
+      if (f.isFile) mapOf("size" to f.length().toDouble(), "mtime" to f.lastModified().toDouble()) else null
+    }
+
+    // Plan 2.2: SHA-256 of a file as lowercase hex, read in 1 MB chunks so a 379 MB model never sits in memory.
+    // An AsyncFunction runs off the JS thread.
+    AsyncFunction("sha256") { path: String ->
+      val md = MessageDigest.getInstance("SHA-256")
+      File(path).inputStream().use { input ->
+        val buf = ByteArray(1 shl 20)
+        while (true) {
+          val n = input.read(buf)
+          if (n < 0) break
+          md.update(buf, 0, n)
+        }
+      }
+      md.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     Function("listFiles") { relativeDir: String ->

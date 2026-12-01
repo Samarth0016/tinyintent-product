@@ -66,7 +66,7 @@ export function runCommand(input: string, o: RunOptions = DEFAULT_RUN): Promise<
     const dispatched = Date.now();
     let action: ActionResult | null = null;
     if (o.exec && parse.parsed) {
-      action = await execute(parse.parsed, undefined, { source: o.source, retried: !!parse.retried });
+      action = await execute(parse.parsed, undefined, { source: o.source, retried: !!parse.retried, input });
       console.log(`[tinyintent] action ${JSON.stringify({ ok: action.ok, message: action.message })}`);
     }
     const done = Date.now();
@@ -92,7 +92,7 @@ export function runCommand(input: string, o: RunOptions = DEFAULT_RUN): Promise<
 
 /** FR-25: the user picked one of several matching contacts; run the same action for that person. */
 export async function pickContact(r: RunResult, pick: Contact, source?: Source): Promise<RunResult> {
-  const action = await execute(r.parse.parsed!, pick, { source, retried: !!r.parse.retried });
+  const action = await execute(r.parse.parsed!, pick, { source, retried: !!r.parse.retried, input: r.input });
   console.log(`[tinyintent] action ${JSON.stringify({ ok: action.ok, message: action.message })}`);
   return { ...r, action };
 }

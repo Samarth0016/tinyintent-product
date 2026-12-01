@@ -29,6 +29,7 @@ export const ICON_ART = {
   navigate: require('../assets/icons/navigate.png'),
   note: require('../assets/icons/note.png'),
   person: require('../assets/icons/person.png'),
+  heart: require('../assets/icons/heart.png'),
   dots: require('../assets/icons/dots.png'),
   info: require('../assets/icons/info.png'),
   check: require('../assets/icons/check.png'),

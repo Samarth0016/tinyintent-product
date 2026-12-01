@@ -1,16 +1,19 @@
 import { StyleSheet, Text, View } from 'react-native';
 import app from '../../app.json';
 import { Orb } from '../orb';
+import { allowMobileData, useReadiness } from '../readiness';
 import { theme } from '../theme';
 import { Button, P, TOP, Tile, useReduceMotion } from '../ui';
-import type { Phase } from './Home';
+import { modelNotice } from './Home';
 
 // FR-30: first run, one screen. What the app is, the promise, and one command to try. No permission screen: the
-// microphone and contacts are asked for the first time they're needed (FR-31). Model readiness appears here only if the
-// model isn't on the phone (its delivery is decision D3).
+// microphone and contacts are asked for the first time they're needed (FR-31). Model readiness (step 2) appears here
+// only while the model isn't ready to use: Play's download of it, with size and progress (D3, plan 6.3).
 
-export function WelcomeScreen({ phase, onStart }: { phase: Phase; onStart: () => void }) {
+export function WelcomeScreen({ onStart }: { onStart: () => void }) {
   const reduce = useReduceMotion();
+  const model = useReadiness();
+  const notice = modelNotice(model);
   return (
     <View style={s.root}>
       <View style={s.hero}>
@@ -29,7 +32,18 @@ export function WelcomeScreen({ phase, onStart }: { phase: Phase; onStart: () =>
           <P muted>Try it: tap the bubble and say</P>
           <Text style={s.sample}>“Set a timer for one minute”</Text>
         </View>
-        {phase === 'missing' && <P muted>The language model isn't on this phone yet, so typing and voice won't work until it is.</P>}
+        {notice && (
+          <View style={s.model} accessibilityLiveRegion="polite">
+            <Text style={s.modelTitle}>{notice.title}</Text>
+            <P muted>{notice.text}</P>
+            {model.phase === 'downloading' && (
+              <View style={s.track} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <View style={[s.fill, { width: `${Math.round((model.progress ?? 0) * 100)}%` }]} />
+              </View>
+            )}
+            {model.phase === 'waitingWifi' && <Button kind="quiet" label="Use mobile data" onPress={allowMobileData} />}
+          </View>
+        )}
         <Button kind="big" label="Start" onPress={onStart} />
       </View>
     </View>
@@ -48,4 +62,8 @@ const s = StyleSheet.create({
   promiseText: { flex: 1, fontFamily: F.textBold, fontSize: F.body, lineHeight: 23, color: c.text },
   tryIt: { gap: 6, paddingHorizontal: theme.space.xs },
   sample: { fontFamily: F.displayMedium, fontSize: F.heading, lineHeight: 30, color: c.text },
+  model: { gap: theme.space.s, paddingHorizontal: theme.space.xs },
+  modelTitle: { fontFamily: F.textBold, fontSize: F.body, lineHeight: 23, color: c.text },
+  track: { height: 8, borderRadius: 4, backgroundColor: c.line, overflow: 'hidden' },
+  fill: { height: 8, borderRadius: 4, backgroundColor: c.accent },
 });

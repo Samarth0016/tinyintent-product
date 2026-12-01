@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { IconName } from './art';
 import { SETTING_NAMES, type View as Resolved } from './core/actions';
 import type { Contact } from './core/contacts';
@@ -16,8 +16,11 @@ import { Icon, Tile } from './ui';
 // words), a detail line, and a hint (muted, or an apricot pill when the next tap is the user's).
 
 type E = Record<string, any>;
-/** done: the phone did it. ready: the user taps Send, Call or Save. ask/pick: one more thing. unclear/warn: calm failures. */
-export type Tone = 'done' | 'ready' | 'saved' | 'ask' | 'pick' | 'unclear' | 'warn' | 'plain';
+/**
+ * done: the phone did it. ready: the user taps Send, Call or Save. ask/pick: one more thing. unclear/warn: calm failures.
+ * care: the Support (helpline) card, plan 8.7: no status, a warm border, and the orb goes Caring (Home).
+ */
+export type Tone = 'done' | 'ready' | 'saved' | 'ask' | 'pick' | 'unclear' | 'warn' | 'plain' | 'care';
 export type Face = {
   icon: IconName;
   label: string;
@@ -32,10 +35,22 @@ export type Face = {
   torch?: boolean; // flashlight: the switch shows the new state
   level?: number; // volume: 0–100, ten bars
   notes?: boolean; // "See your notes"
+  dial?: { label: string; number: string }; // plan 8.7: a button that opens the dialer with this number
+  alt?: { label: string; number: string }; // plan 8.7: a quieter second dialer button (the 112 line)
+};
+
+/** Plan 8.7: what each emergency number reaches in India, under the big number. */
+const SERVICE: Record<string, string> = {
+  '112': 'Police, fire and ambulance',
+  '100': 'Police',
+  '101': 'Fire',
+  '102': 'Ambulance',
+  '108': 'Ambulance',
 };
 
 const FACES: Record<string, (e: E, v: Resolved) => Omit<Face, 'tone'> & { tone?: Tone }> = {
-  set_timer: (e) => ({ icon: 'timer', label: 'Timer', hero: clockDuration(e.duration_seconds), detail: e.label ?? 'Timer running', hint: 'In your Clock app' }),
+  // Plan 8.8: Android has no way to cancel a timer from here, so the card says where to.
+  set_timer: (e) => ({ icon: 'timer', label: 'Timer', hero: clockDuration(e.duration_seconds), detail: e.label ?? 'Timer running', hint: 'Cancel it in your Clock app' }),
   set_alarm: (e, v) => ({
     icon: 'alarm',
     label: 'Alarm',
@@ -65,7 +80,8 @@ const FACES: Record<string, (e: E, v: Resolved) => Omit<Face, 'tone'> & { tone?:
     hint: v.started ? 'Call started' : undefined,
     tap: v.started || v.auto ? undefined : 'Tap Call',
   }),
-  play_media: (e, v) => ({ icon: 'play', label: 'Playing', title: e.query, detail: `${v.app}${v.inBrowser ? ' in the browser' : ''}` }),
+  // Plan 8.8: these three say where the words go, because the query leaves TinyIntent for that app.
+  play_media: (e, v) => ({ icon: 'play', label: 'Playing', title: e.query, detail: v.inBrowser ? `Opening ${v.app} in the browser` : `Opening in ${v.app}` }),
   open_app: (_, v) => ({ icon: 'apps', label: 'App', title: String(v.label), detail: 'Opened' }),
   flashlight: (e) => ({ icon: 'flashlight', label: 'Flashlight', title: e.state === 'on' ? 'Flashlight on' : 'Flashlight off', torch: e.state === 'on' }),
   set_volume: (e, v) => ({
@@ -76,12 +92,12 @@ const FACES: Record<string, (e: E, v: Resolved) => Omit<Face, 'tone'> & { tone?:
     detail: 'Media volume',
   }),
   open_setting: (e) => ({ icon: 'sliders', label: 'Setting', title: SETTING_NAMES[e.setting], detail: 'Settings opened' }),
-  web_search: (e) => ({ icon: 'search', label: 'Search', title: e.query, detail: 'Web search' }),
+  web_search: (e) => ({ icon: 'search', label: 'Search', title: e.query, detail: 'Opening a web search in your browser' }),
   navigate: (e, v) => ({
     icon: 'navigate',
     label: 'Directions',
     title: e.destination,
-    detail: `Directions${e.mode ? `, ${e.mode}` : ''}${v.inBrowser ? ' in the browser' : ''}`,
+    detail: `${e.mode ? `${e.mode[0].toUpperCase()}${e.mode.slice(1)} · ` : ''}${v.inBrowser ? 'Opening Maps in the browser' : 'Opening in Maps'}`,
   }),
   add_note: (e) => ({ icon: 'note', label: 'Note', tone: 'saved', title: e.text, detail: 'Saved to your notes, on this phone', notes: true }),
 };
@@ -107,6 +123,27 @@ export function faceFor(r: RunResult): { face: Face; say: string } {
   if (!p) return { face: unclear('Not understood', NOT_UNDERSTOOD), say: NOT_UNDERSTOOD };
   const a = r.action;
   if (!a) return { face: { icon: 'info', label: 'Research link', tone: 'plain', title: p.intent, detail: 'Understood, not run' }, say: '' };
+  // Plan 8.7: the safety rules (core/safety.ts) answer instead of the intent's card. Wording and layout: canvas
+  // "Safety moments". Warm, short and factual; the number always on screen; never red, never "commit suicide".
+  if (a.view?.safety === 'emergency') {
+    const number = String(a.view.number);
+    return { face: { icon: 'phone', label: 'Emergency', tone: 'ready', hero: number, detail: SERVICE[number] ?? 'Emergency services', tap: 'Tap Call' }, say: a.message };
+  }
+  if (a.view?.safety === 'crisis') {
+    const number = String(a.view.number);
+    return {
+      face: {
+        icon: 'heart',
+        label: 'Support',
+        tone: 'care',
+        title: 'You don’t have to go through this alone.',
+        detail: 'Tele-MANAS is free, confidential and open 24 hours a day, in many Indian languages. A trained counsellor will listen.',
+        dial: { label: `Call Tele-MANAS · ${number}`, number },
+        alt: { label: 'In danger right now? Call 112', number: '112' },
+      },
+      say: a.message,
+    };
+  }
   if (a.choices) {
     const label = p.intent === 'send_message' ? 'Message' : 'Call';
     return { face: { icon: 'person', label, tone: 'pick', title: a.message, detail: 'Pick one below.' }, say: a.message };
@@ -136,6 +173,7 @@ const TONE = {
   pick: { color: c.ask, line: c.askLine },
   unclear: { color: c.unclear, line: c.cardLine },
   warn: { color: c.warn, line: c.warnLine },
+  care: { color: c.care, line: c.careLine },
 } as const;
 
 function Status({ tone }: { tone: Tone }) {
@@ -230,6 +268,26 @@ export function ResultCard({ face, choices, onPick, picking, onNotes }: CardProp
           <Text style={s.tapText}>{face.tap}</Text>
         </View>
       )}
+      {face.dial && (
+        <Pressable
+          onPress={() => Linking.openURL(`tel:${face.dial!.number}`)}
+          style={({ pressed }) => [s.dial, pressed && { opacity: 0.85 }]}
+          accessibilityRole="button"
+        >
+          <Icon name="phone" size={18} color={c.onAccent} />
+          <Text style={s.dialText}>{face.dial.label}</Text>
+        </Pressable>
+      )}
+      {face.alt && (
+        <Pressable
+          onPress={() => Linking.openURL(`tel:${face.alt!.number}`)}
+          style={({ pressed }) => [s.link, pressed && { opacity: 0.7 }]}
+          accessibilityRole="button"
+        >
+          <Icon name="phone" size={16} color={c.accent} />
+          <Text style={s.linkText}>{face.alt.label}</Text>
+        </Pressable>
+      )}
       {face.notes && onNotes && (
         <Pressable onPress={onNotes} style={s.link} accessibilityRole="link">
           <Text style={s.linkText}>See your notes</Text>
@@ -291,6 +349,18 @@ const s = StyleSheet.create({
   },
   tapText: { fontFamily: F.textBold, fontSize: F.label, color: c.accentText },
   link: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: theme.touch },
+  dial: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.space.s,
+    minHeight: theme.touch,
+    marginTop: theme.space.xs,
+    paddingHorizontal: 20,
+    borderRadius: theme.radius.pill,
+    backgroundColor: c.accent,
+  },
+  dialText: { fontFamily: F.textBold, fontSize: F.label, color: c.onAccent },
   linkText: { fontFamily: F.textBold, fontSize: F.label, color: c.accent },
   bars: { flexDirection: 'row', gap: 5, marginTop: 6, marginBottom: 2 },
   bar: { flex: 1, height: 12, borderRadius: 6 },

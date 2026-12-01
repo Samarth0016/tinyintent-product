@@ -2,7 +2,7 @@ import { initLlama, type LlamaContext, type NativeCompletionResultTimings } from
 import prompt from '../generated/prompt.json';
 import outputSchema from '../generated/output.schema.json';
 import { extractJson, validate, type Parsed } from './validate';
-import { modelsDir, type ModelInfo } from './models';
+import { verifiedPath, type ModelInfo } from './models';
 import Actions from '../../modules/tinyintent-actions';
 
 // Ported from research commit d7ba90f (tinyintent/app/src/llm.ts). Changes: loadModel reports the load time of the
@@ -43,14 +43,18 @@ let stages: ParseStages | null = null;
 export const loadedModel = () => (ctx ? loadedInfo : null);
 export const lastStages = () => stages;
 
-/** Loads the model unless that model + thread count is already loaded. Returns how long the load took. */
+/**
+ * Loads the model unless that model + thread count is already loaded. Returns how long the load took, not counting
+ * the one-time file check. Plan 2.4: the file is found and checked in models.ts; a missing or broken one throws.
+ */
 export async function loadModel(model: ModelInfo, nThreads: number): Promise<number> {
   const key = `${model.id}@${nThreads}`;
   if (ctx && loadedKey === key) return loadedMs;
+  const path = await verifiedPath(model);
   await releaseModel();
   const t0 = Date.now();
   ctx = await initLlama({
-    model: `file://${modelsDir()}/${model.file}`,
+    model: `file://${path}`,
     n_ctx: model.finetuned ? 512 : 2048,
     n_batch: 512,
     n_threads: nThreads,

@@ -25,6 +25,8 @@ export const theme = {
     askLine: '#2C3A4C',
     unclear: '#FFB8CA', // not understood
     torch: '#FFD66E',
+    care: '#F0C4A8', // safety moments (plan 8.7): the Support card's tile and the Caring orb
+    careLine: '#3D302C',
   },
   space: { xs: 4, s: 8, m: 16, l: 24, xl: 40 },
   radius: { s: 12, m: 20, l: 24, pill: 999 },
@@ -69,6 +71,8 @@ export const theme = {
       confused: { body: '#FF9EB8', hi: '#FFDDE7', rim: '#E5668B', glow: 0.4, opacity: 1, shade: 1 },
       cantHear: { body: '#B9B3C9', hi: '#EEEBF4', rim: '#8B849E', glow: 0.22, opacity: 1, shade: 1 },
       noVoice: { body: '#6A6578', hi: '#9F9AAE', rim: '#4A4657', glow: 0.08, opacity: 0.8, shade: 0.4 },
+      // Safety moments only (the Support and Emergency cards): quiet, never cheerful. Canvas "Safety moments".
+      caring: { body: '#F0C4A8', hi: '#FFEEE3', rim: '#C9997B', glow: 0.18, opacity: 1, shade: 1 },
     },
     motion: {
       max: 250,

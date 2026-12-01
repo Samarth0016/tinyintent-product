@@ -4,10 +4,15 @@ import Actions from '../modules/tinyintent-actions';
 import { runEval } from './core/eval';
 import { DECODE_MODES, bench, loadModel, type DecodeMode } from './core/llm';
 import { MODELS, findModel, type ModelInfo } from './core/models';
-import { enqueueLogged, runCommand, type RunResult } from './core/pipeline';
+import { enqueueLogged, logError, runCommand, type RunResult } from './core/pipeline';
+import { LOCAL_BUILD, researchOpen } from './store';
 
 // FR-40: the research deep links, driven from the PC by tinyintent/scripts/ti.sh and run_evals.sh. Parameters,
 // defaults and [tinyintent] log lines (FR-41) match the research dev app at commit d7ba90f exactly.
+//
+// Plan 1.1: Android lets any web page or app open a tinyintent:// link. So outside a local build (store.ts) links
+// work only with Developer mode on, and even then exec=1 is ignored: a link never runs an action. Each refusal logs a
+// [tinyintent] error line, so ti.sh and run_evals.sh stop waiting and print why.
 //   adb shell am start -a android.intent.action.VIEW -d "tinyintent://parse?text=torch%20on&model=qwen2.5-0.5b-ft&exec=1" com.tinyintent.app
 //   adb shell am start -a android.intent.action.VIEW -d "tinyintent://eval?models=all&threads=6&mode=auto" com.tinyintent.app
 //   adb shell am start -a android.intent.action.VIEW -d "tinyintent://bench?model=qwen2.5-0.5b-ft&threads=2,4,6,8" com.tinyintent.app
@@ -73,12 +78,21 @@ function handle(url: string, ui: ResearchHooks) {
   const modes = (q('mode') ?? '').split(',').filter((x): x is DecodeMode => DECODE_MODES.includes(x as DecodeMode));
   const failed = () => ui.status('A research run failed. See the [tinyintent] error line.');
 
+  if (!['parse', 'eval', 'bench'].includes(u.host)) return;
+  if (!researchOpen()) {
+    ui.status('Ignored a link from another app. Nothing was run.');
+    logError(new Error('research links are off in this build: turn on Developer mode (long-press Version in Settings)'));
+    return;
+  }
+
   if (u.host === 'parse') {
     ui.status('Running a command from the PC…');
-    const exec = q('exec') === '1';
+    const wantExec = q('exec') === '1';
+    const exec = wantExec && LOCAL_BUILD;
     // source 'link': a link may come from any web page or app, so nothing it runs is hands-free (plan 8.4).
     runCommand(q('text') ?? '', { model: findModel(q('model')), threads, mode: modes[0] ?? 'auto', exec, source: 'link' }).then((r) => {
-      ui.status('');
+      ui.status(wantExec && !exec ? 'Understood only: links can’t run actions in this build.' : '');
+      if (wantExec && !exec) logError(new Error('exec=1 ignored: links never run actions outside a local build'));
       ui.result(r);
     }, failed);
   }

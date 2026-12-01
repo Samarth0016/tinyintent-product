@@ -16,3 +16,9 @@ android {
     abortOnError false
   }
 }
+
+dependencies {
+  // RELEASE_PLAN.md Phase 5 (decision B): the model arrives as a Play Asset Delivery pack. Play downloads it, so the
+  // app still needs no INTERNET permission.
+  implementation 'com.google.android.play:asset-delivery:2.3.0'
+}
