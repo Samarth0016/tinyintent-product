@@ -8,6 +8,12 @@ declare class TinyIntentActionsModule extends NativeModule<{}> {
   /** days: java.util.Calendar constants, SUNDAY=1 .. SATURDAY=7 */
   setAlarm(hour: number, minute: number, label: string | null, days: number[] | null, skipUi: boolean): void;
   insertCalendarEvent(title: string, beginMs: number, allDay: boolean): void;
+  /** Saves the event directly, with a notification at the start. Event id, or null without permission or a calendar. */
+  insertEventDirect(title: string, beginMs: number, allDay: boolean): number | null;
+  /** Deletes an event saved by insertEventDirect (Undo). */
+  deleteEvent(id: number): boolean;
+  /** Starts the call directly (ACTION_CALL); false without CALL_PHONE. */
+  placeCall(number: string): boolean;
   setTorch(on: boolean): void;
   launchApp(name: string): string | null;
   /** returns the resulting media volume in percent */

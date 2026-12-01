@@ -1,6 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
   <uses-permission android:name="android.permission.READ_CONTACTS" />
+  <!-- Plan 8.1/8.2: calls start after a cancellable countdown, reminders are saved without the calendar editor. -->
+  <uses-permission android:name="android.permission.CALL_PHONE" />
+  <uses-permission android:name="android.permission.READ_CALENDAR" />
+  <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+  <!-- CALL_PHONE would otherwise make Play require telephony, hiding the app from tablets and Wi-Fi-only devices. -->
+  <uses-feature android:name="android.hardware.telephony" android:required="false" />
   <queries>
     <intent>
       <action android:name="android.intent.action.MAIN" />

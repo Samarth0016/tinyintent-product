@@ -41,10 +41,18 @@ function score(q: string, name: string): number {
   return 0;
 }
 
+/** Tiers 3 and 4 (whole name, whole word) are clear enough to call without the dialer (plan 8.4). */
+export const CLEAR_TIER = 3;
+
 /** The best-tier matches, one entry per distinct number, at most 5. */
 export function matchContacts(query: string, all: Contact[]): Contact[] {
+  return matchContactsTiered(query, all).hits;
+}
+
+/** matchContacts plus the tier the hits matched at (4 whole name … 1 near miss, 0 none). */
+export function matchContactsTiered(query: string, all: Contact[]): { tier: number; hits: Contact[] } {
   const q = norm(query);
-  if (!q) return [];
+  if (!q) return { tier: 0, hits: [] };
   let best = 0;
   let hits: Contact[] = [];
   for (const c of all) {
@@ -55,7 +63,7 @@ export function matchContacts(query: string, all: Contact[]): Contact[] {
     } else if (s && s === best) hits.push(c);
   }
   const seen = new Set<string>();
-  return hits
+  const unique = hits
     .filter((c) => {
       const k = digitsKey(c.number);
       if (seen.has(k)) return false;
@@ -63,4 +71,23 @@ export function matchContacts(query: string, all: Contact[]): Contact[] {
       return true;
     })
     .slice(0, 5);
+  return { tier: best, hits: unique };
+}
+
+/**
+ * Plan 8.5: numbers the app may dial by itself. Only ordinary Indian numbers for now: a 10-digit mobile or landline,
+ * with or without +91 / 0091 / 91 / 0 in front. Everything else opens the dialer: short codes and emergency numbers
+ * (112, 100, 108 …), USSD codes (* and #), toll-free and premium 1800 / 1860 / 1900 numbers, and international calls.
+ */
+export function autoDialable(number: string): boolean {
+  let d = number.replace(/[\s().-]/g, '');
+  if (!/^\+?\d+$/.test(d)) return false;
+  if (d.startsWith('+')) {
+    if (!d.startsWith('+91')) return false;
+    d = d.slice(3);
+  } else if (d.startsWith('0091')) d = d.slice(4);
+  else if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  // Mobiles start with 6-9 and landlines with an STD code of 2-8; Delhi (11) is the only code starting with 1.
+  return /^(11|[2-9]\d)\d{8}$/.test(d);
 }

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   Animated,
+  AppState,
   Pressable,
   StatusBar as SystemBar,
   StyleSheet,
@@ -11,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { ResultCard, faceFor, type Face } from '../cards';
+import type { ActionResult, Source } from '../core/actions';
 import type { Contact } from '../core/contacts';
 import { DEFAULT_THREADS, findModel } from '../core/models';
 import { pickContact, runCommand, type RunResult } from '../core/pipeline';
@@ -23,7 +25,7 @@ import { downloadPack, ensureMic, listen, speak, stopSpeaking, type Heard, type 
 // hear "Timer set for 5 minutes." Typing does the same without the voice.
 
 export type Phase = 'loading' | 'ready' | 'missing' | 'broken';
-type Via = 'voice' | 'text' | 'link';
+type Via = Source;
 type Shown = { face: Face; result?: RunResult; via: Via; submittedAt: number; asrMs?: number };
 
 // Authored sentences (NFR-11). The user never sees raw model output or an exception.
@@ -72,6 +74,8 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
   const [shown, setShown] = useState<Shown | null>(null);
   const [notice, setNotice] = useState('');
   const [researchNote, setResearchNote] = useState('');
+  /** Replaces the card after a countdown ran or was cancelled, or after Undo (plan 8.2/8.3). */
+  const [after, setAfter] = useState<Face | null>(null);
   const input = useRef<TextInput>(null);
   const lang = voice.kind === 'ready' ? (settings.voiceLang ?? voice.lang) : 'en-US';
 
@@ -86,6 +90,7 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
 
   const show = (r: RunResult, via: Via, submittedAt: number, asrMs?: number) => {
     const { face, say } = faceFor(r);
+    setAfter(null);
     setShown({ face, result: r, via, submittedAt, asrMs });
     const p = r.parse.parsed;
     // FR-23: a missing piece keeps the command in the field, ready to finish by typing.
@@ -102,12 +107,33 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
     const prev = shown;
     if (!prev?.result) return;
     setBusy(true);
-    pickContact(prev.result, c)
+    pickContact(prev.result, c, prev.via)
       .then((r) => show(r, prev.via, Date.now()))
       .finally(() => setBusy(false));
   };
 
   useResearchLinks({ status: setResearchNote, result: (r) => show(r, 'link', Date.now()) });
+
+  // Plan 8.3: the countdown reached zero. Stop speaking first so "Calling Mom" doesn't talk over the call.
+  const runCountdown = async (r: RunResult, run: () => Promise<ActionResult>) => {
+    stopSpeaking();
+    const next = await run();
+    console.log(`[ti-stage] countdown ${JSON.stringify({ input: r.input, outcome: 'run', ok: next.ok })}`);
+    setAfter(faceFor({ ...r, action: next }).face);
+  };
+  // Cancelled by the user, or the app left the screen (Android can't start a call from the background anyway).
+  // Like FR-23, the command stays in the field, ready to fix.
+  const cancelCountdown = (r: RunResult, why: 'user' | 'background') => {
+    stopSpeaking();
+    console.log(`[ti-stage] countdown ${JSON.stringify({ input: r.input, outcome: why })}`);
+    setAfter({ title: why === 'user' ? 'Call cancelled.' : 'Call cancelled because the app was closed.', tone: 'ask' });
+    setCommand(r.input);
+  };
+  const undo = (r: RunResult, fn: () => ActionResult) => {
+    const res = fn();
+    console.log(`[ti-stage] undo ${JSON.stringify({ input: r.input, ok: res.ok })}`);
+    setAfter({ title: res.message, tone: res.ok ? 'ask' : 'warn' });
+  };
 
   const usable = phase === 'loading' || phase === 'ready';
 
@@ -118,9 +144,10 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
     setCommand(t);
     setBusy(true);
     setShown(null);
+    setAfter(null);
     setNotice('');
     // FR-33: the Developer screen's model, threads and decoding apply to every command.
-    const options = { model: findModel(settings.model), threads: settings.threads ?? DEFAULT_THREADS, mode: settings.mode, exec: true };
+    const options = { model: findModel(settings.model), threads: settings.threads ?? DEFAULT_THREADS, mode: settings.mode, exec: true, source: via };
     runCommand(t, options)
       .then(
         (r) => show(r, via, submittedAt, asrMs),
@@ -140,6 +167,7 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
     if (!(await ensureMic())) return setNotice('Microphone access is off. You can type instead.');
     setNotice('');
     setShown(null);
+    setAfter(null);
     setHeard('');
     const l = listen(lang, voice.service, setHeard);
     setListening(l);
@@ -210,7 +238,21 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
       <View style={s.middle}>
         {shown && (
           <View style={{ gap: theme.space.s }}>
-            <ResultCard face={shown.face} />
+            <ResultCard face={after ?? shown.face} />
+            {!after && r?.action?.countdown && (
+              <Countdown
+                key={shown.submittedAt}
+                seconds={r.action.countdown.seconds}
+                label={`Calling ${r.action.view?.to ?? ''} in`}
+                onDone={() => runCountdown(r, r.action!.countdown!.run)}
+                onCancel={(why) => cancelCountdown(r, why)}
+              />
+            )}
+            {!after && r?.action?.undo && (
+              <Pressable onPress={() => undo(r, r.action!.undo!)} style={s.headerLink} accessibilityRole="button">
+                <Text style={s.headerLinkText}>Undo</Text>
+              </Pressable>
+            )}
             {r?.action?.choices?.map((c) => (
               <Pressable key={c.number} style={s.choice} onPress={() => pick(c)} disabled={busy} accessibilityRole="button">
                 <Text style={s.choiceName}>{c.name}</Text>
@@ -260,6 +302,51 @@ export function Home({ phase, voice, setVoice, hidden, onSettings, onNotes }: Ho
         )}
         {!!researchNote && <Text style={s.small}>{researchNote}</Text>}
       </View>
+    </View>
+  );
+}
+
+/**
+ * Plan 8.3: "Calling Mom in 3 s · Cancel". Fires exactly once: onDone at zero, or onCancel on the button or when the
+ * app goes to the background. Unmounting (a new command) cancels silently.
+ */
+function Countdown({ seconds, label, onDone, onCancel }: { seconds: number; label: string; onDone: () => void; onCancel: (why: 'user' | 'background') => void }) {
+  const [left, setLeft] = useState(seconds);
+  const fired = useRef(false);
+  const cb = useRef({ onDone, onCancel });
+  cb.current = { onDone, onCancel };
+  const fire = (f: () => void) => {
+    if (fired.current) return;
+    fired.current = true;
+    f();
+  };
+  useEffect(() => {
+    const t = setInterval(() => setLeft((x) => x - 1), 1000);
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st !== 'active') fire(() => cb.current.onCancel('background'));
+    });
+    return () => {
+      clearInterval(t);
+      sub.remove();
+    };
+  }, []);
+  useEffect(() => {
+    if (left <= 0) fire(() => cb.current.onDone());
+  }, [left]);
+  return (
+    <View style={s.countdown}>
+      <Text style={s.countdownText} accessibilityLiveRegion="polite">
+        {label} {Math.max(left, 0)} s
+      </Text>
+      <Pressable
+        style={s.cancel}
+        onPress={() => fire(() => cb.current.onCancel('user'))}
+        accessibilityRole="button"
+        accessibilityLabel="Cancel the call"
+        hitSlop={8}
+      >
+        <Text style={s.cancelText}>Cancel</Text>
+      </Pressable>
     </View>
   );
 }
@@ -317,6 +404,29 @@ const s = StyleSheet.create({
     borderColor: c.accent,
     backgroundColor: c.surface,
   },
+  countdown: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.space.m,
+    paddingHorizontal: theme.space.m,
+    minHeight: theme.touch + theme.space.s,
+    borderRadius: theme.radius.m,
+    borderWidth: 1,
+    borderColor: c.accent,
+    backgroundColor: c.surface,
+  },
+  countdownText: { flex: 1, fontSize: theme.font.body, color: c.text, fontWeight: '600' },
+  cancel: {
+    minHeight: theme.touch,
+    minWidth: theme.touch + theme.space.l,
+    paddingHorizontal: theme.space.m,
+    borderRadius: theme.radius.m,
+    backgroundColor: c.warn,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelText: { color: c.onAccent, fontSize: theme.font.body, fontWeight: '600' },
   choiceName: { fontSize: theme.font.body, color: c.text, fontWeight: '600' },
   choiceNumber: { fontSize: theme.font.small, color: c.muted },
   title: { fontSize: theme.font.title, fontWeight: '700', color: c.text },

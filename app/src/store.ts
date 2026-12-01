@@ -18,6 +18,11 @@ export type Settings = {
   model: string;
   threads: number | null;
   mode: DecodeMode;
+  /** Plan 8.6: start calls after a 3-second countdown instead of opening the dialer (needs CALL_PHONE). */
+  autoCall: boolean;
+  /** FR-31: the call and calendar permissions are asked once, on first use; after that the old flow is used. */
+  callAsked: boolean;
+  calendarAsked: boolean;
 };
 
 const DEFAULTS: Settings = {
@@ -28,6 +33,9 @@ const DEFAULTS: Settings = {
   model: 'qwen2.5-0.5b-ft',
   threads: null,
   mode: 'auto',
+  autoCall: true,
+  callAsked: false,
+  calendarAsked: false,
 };
 
 function load(): Settings {

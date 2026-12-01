@@ -1,14 +1,21 @@
 package expo.modules.tinyintentactions
 
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.CalendarContract.Calendars
+import android.provider.CalendarContract.Events
+import android.provider.CalendarContract.Reminders
 import android.provider.ContactsContract
 import android.speech.tts.TextToSpeech
 import android.view.WindowManager
@@ -16,6 +23,8 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
+import java.util.Calendar
+import java.util.TimeZone
 
 // Ported from the research app (tinyintent/app/modules/tinyintent-actions, proven on the Galaxy A32).
 // Added: keepScreenOn, so evals and benches don't drop to the little cores when the screen times out.
@@ -29,6 +38,24 @@ class TinyIntentActionsModule : Module() {
   }
 
   private fun filesBase(): File = context.getExternalFilesDir(null) ?: context.filesDir
+
+  private fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+  // A visible calendar the app may write to, the primary one first. null = no calendar account on this phone.
+  private fun defaultCalendarId(): Long? {
+    val where = "${Calendars.VISIBLE} = 1 AND ${Calendars.CALENDAR_ACCESS_LEVEL} >= ${Calendars.CAL_ACCESS_CONTRIBUTOR}"
+    // Some vendor calendar providers lack IS_PRIMARY; retry without the ordering rather than fail.
+    for (order in listOf("${Calendars.IS_PRIMARY} DESC", null)) {
+      try {
+        context.contentResolver.query(Calendars.CONTENT_URI, arrayOf(Calendars._ID), where, null, order)?.use { c ->
+          return if (c.moveToFirst()) c.getLong(0) else null
+        }
+      } catch (_: IllegalArgumentException) {
+      } catch (_: android.database.sqlite.SQLiteException) {
+      }
+    }
+    return null
+  }
 
   override fun definition() = ModuleDefinition {
     Name("TinyIntentActions")
@@ -62,6 +89,57 @@ class TinyIntentActionsModule : Module() {
         putExtra(CalendarContract.EXTRA_EVENT_END_TIME, beginMs.toLong() + 15 * 60 * 1000)
         putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, allDay)
       })
+    }
+
+    // Plan 8.2: saves the event without opening the calendar, with a notification when it starts.
+    // Returns the event id, or null (no permission, or no calendar account); JS then falls back to insertCalendarEvent.
+    Function("insertEventDirect") { title: String, beginMs: Double, allDay: Boolean ->
+      if (!granted(Manifest.permission.READ_CALENDAR) || !granted(Manifest.permission.WRITE_CALENDAR)) return@Function null
+      val calendarId = defaultCalendarId() ?: return@Function null
+      val begin = beginMs.toLong()
+      val values = ContentValues().apply {
+        put(Events.CALENDAR_ID, calendarId)
+        put(Events.TITLE, title)
+        put(Events.HAS_ALARM, 1)
+        if (allDay) {
+          // Android stores all-day events at UTC midnight in the UTC time zone.
+          val local = Calendar.getInstance().apply { timeInMillis = begin }
+          val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(local.get(Calendar.YEAR), local.get(Calendar.MONTH), local.get(Calendar.DAY_OF_MONTH))
+          }
+          put(Events.DTSTART, utc.timeInMillis)
+          put(Events.DTEND, utc.timeInMillis + 24 * 60 * 60 * 1000)
+          put(Events.EVENT_TIMEZONE, "UTC")
+          put(Events.ALL_DAY, 1)
+        } else {
+          put(Events.DTSTART, begin)
+          put(Events.DTEND, begin + 15 * 60 * 1000)
+          put(Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+        }
+      }
+      val uri = context.contentResolver.insert(Events.CONTENT_URI, values) ?: return@Function null
+      val eventId = ContentUris.parseId(uri)
+      context.contentResolver.insert(Reminders.CONTENT_URI, ContentValues().apply {
+        put(Reminders.EVENT_ID, eventId)
+        put(Reminders.MINUTES, 0)
+        put(Reminders.METHOD, Reminders.METHOD_ALERT)
+      })
+      eventId.toDouble()
+    }
+
+    // Plan 8.2: Undo on the reminder card. True if the event was deleted.
+    Function("deleteEvent") { id: Double ->
+      if (!granted(Manifest.permission.WRITE_CALENDAR)) return@Function false
+      context.contentResolver.delete(ContentUris.withAppendedId(Events.CONTENT_URI, id.toLong()), null, null) > 0
+    }
+
+    // Plan 8.1: starts the call without the dialer. False without CALL_PHONE, so JS opens the dialer instead.
+    // Android itself sends emergency numbers to the dialer. Uri.fromParts keeps '#' and spaces from cutting the number.
+    Function("placeCall") { number: String ->
+      if (!granted(Manifest.permission.CALL_PHONE)) return@Function false
+      start(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null)))
+      true
     }
 
     Function("setTorch") { on: Boolean ->

@@ -1,21 +1,36 @@
-import { Linking, PermissionsAndroid } from 'react-native';
+import { Alert, Linking, PermissionsAndroid } from 'react-native';
 import Actions from '../../modules/tinyintent-actions';
-import { matchContacts, type Contact } from './contacts';
+import { getSettings, setSettings } from '../store';
+import { autoDialable, CLEAR_TIER, matchContactsTiered, type Contact } from './contacts';
 import { CAL_DAY, clockTime, dayPhrase, hm, reminderStart, repeatPhrase, spokenDuration } from './time';
 import type { Parsed } from './validate';
 
 // The dispatcher: one handler per intent (SRS section 7). Started from research tinyintent/app/src/actions.ts.
 // Each handler does the action and returns the sentence the user reads (and hears, FR-24) plus the values its result
-// card shows (FR-20). Messages, calls and reminders stop at the system composer / dialer / editor (FR-22).
+// card shows (FR-20). Messages stop at the system composer (FR-22). Calls and reminders run hands-free when the plan
+// 8.4 conditions hold (a countdown for calls, Undo for reminders); otherwise they stop at the dialer / calendar editor.
 
 /**
  * `view` holds the resolved values (contact found, start time, volume reached) for the result card.
  * `choices`: several contacts matched (FR-25); nothing was done yet, and the user's pick goes back into `execute`.
  */
-export type ActionResult = { ok: boolean; message: string; view?: View; choices?: Contact[] };
+export type ActionResult = { ok: boolean; message: string; view?: View; choices?: Contact[] } & FollowUp;
 export type View = Record<string, string | number | boolean | null | undefined>;
 type E = Record<string, any>;
-type Done = { message: string; view?: View };
+type Done = { message: string; view?: View } & FollowUp;
+/**
+ * countdown: nothing has happened yet; the screen counts down and calls `run`, or the user cancels (plan 8.3).
+ * undo: the action already happened and can be reversed from the card (plan 8.2).
+ */
+type FollowUp = { countdown?: { seconds: number; run: () => Promise<ActionResult> }; undo?: () => ActionResult };
+
+/** Where a command came from. Only the user's own voice or typing may run hands-free (plan 8.4); links never do. */
+export type Source = 'voice' | 'text' | 'link';
+/** `retried`: the model's first answer failed validation and was redone with the grammar (auto mode). */
+export type RunContext = { source?: Source; retried?: boolean };
+const handsFree = (ctx: RunContext) => (ctx.source === 'voice' || ctx.source === 'text') && !ctx.retried;
+
+export const CALL_COUNTDOWN_S = 3;
 
 /** A failure with a sentence written for the user (NFR-11). Anything else thrown is a bug and gets the generic one. */
 export class Sorry extends Error {}
@@ -62,18 +77,67 @@ const PHONE_NUMBER = /^\+?[\d\s()-]{6,}$/;
 /**
  * FR-31: contacts permission is asked here, on the first call or message. A spoken number skips it entirely.
  * FR-25: one match is used, several become a picker, none returns null.
+ * `clear`: the user picked it, said the number, or the name matched whole (plan 8.4); a partial or near match isn't.
  */
-async function contactFor(name: string, pick?: Contact): Promise<Contact | null> {
-  if (pick) return pick;
-  if (PHONE_NUMBER.test(name)) return { name, number: name.replace(/[^\d+]/g, '') };
+async function contactFor(name: string, pick?: Contact): Promise<{ c: Contact | null; clear: boolean }> {
+  if (pick) return { c: pick, clear: true };
+  if (PHONE_NUMBER.test(name)) return { c: { name, number: name.replace(/[^\d+]/g, '') }, clear: true };
   const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_CONTACTS);
   if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
     throw new Sorry(`I need contacts access to find ${name}. You can also say the number.`);
   }
-  const found = matchContacts(name, await Actions.allContacts());
-  if (found.length > 1) throw new Choose(name, found);
-  return found[0] ?? null;
+  const { tier, hits } = matchContactsTiered(name, await Actions.allContacts());
+  if (hits.length > 1) throw new Choose(name, hits);
+  return { c: hits[0] ?? null, clear: tier >= CLEAR_TIER };
 }
+
+const ask = (title: string, message: string, yes: string, no: string) =>
+  new Promise<boolean>((resolve) =>
+    Alert.alert(
+      title,
+      message,
+      [
+        { text: no, style: 'cancel', onPress: () => resolve(false) },
+        { text: yes, onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    ),
+  );
+
+/**
+ * Plan 8.1/8.6, FR-31: true when calls may start by themselves. The first time, explain the countdown and ask for
+ * CALL_PHONE; a "Not now" or a denial turns the setting off, and calls keep opening the dialer.
+ */
+export async function mayAutoCall(): Promise<boolean> {
+  const s = getSettings();
+  if (!s.autoCall) return false;
+  const perm = PermissionsAndroid.PERMISSIONS.CALL_PHONE;
+  if (await PermissionsAndroid.check(perm)) return true;
+  if (s.callAsked) return false;
+  setSettings({ callAsked: true });
+  const yes = await ask(
+    'Call right away?',
+    `TinyIntent can start calls by itself, after a ${CALL_COUNTDOWN_S}-second countdown you can cancel. You can change this in Settings.`,
+    'Allow',
+    'Not now',
+  );
+  const ok = yes && (await PermissionsAndroid.request(perm)) === PermissionsAndroid.RESULTS.GRANTED;
+  if (!ok) setSettings({ autoCall: false });
+  return ok;
+}
+
+/** Plan 8.2, FR-31: calendar access, asked once on the first reminder. Without it, reminders open the editor. */
+async function mayWriteCalendar(): Promise<boolean> {
+  const P = PermissionsAndroid.PERMISSIONS;
+  const perms = [P.READ_CALENDAR, P.WRITE_CALENDAR];
+  if ((await PermissionsAndroid.check(perms[0])) && (await PermissionsAndroid.check(perms[1]))) return true;
+  if (getSettings().calendarAsked) return false;
+  setSettings({ calendarAsked: true });
+  const r = await PermissionsAndroid.requestMultiple(perms);
+  return perms.every((p) => r[p] === PermissionsAndroid.RESULTS.GRANTED);
+}
+
+const dial = (number: string) => Linking.openURL(`tel:${encodeURIComponent(number)}`);
 
 function waNumber(number: string): string {
   const digits = number.replace(/[^\d+]/g, '');
@@ -82,7 +146,7 @@ function waNumber(number: string): string {
   return local.length === 10 ? DEFAULT_COUNTRY_CODE + local : local;
 }
 
-const handlers: Record<string, (e: E, pick?: Contact) => Promise<Done>> = {
+const handlers: Record<string, (e: E, pick: Contact | undefined, ctx: RunContext) => Promise<Done>> = {
   async set_timer(e) {
     Actions.setTimer(e.duration_seconds, e.label ?? null, true);
     return { message: `Timer set for ${spokenDuration(e.duration_seconds)}.` };
@@ -94,14 +158,26 @@ const handlers: Record<string, (e: E, pick?: Contact) => Promise<Done>> = {
     const repeat = repeatPhrase(e.days);
     return { message: `Alarm set for ${clockTime(h, m)}${repeat ? ` ${repeat}` : ''}.`, view: { clock: clockTime(h, m), repeat } };
   },
-  async create_reminder(e) {
+  async create_reminder(e, _pick, ctx) {
     const { begin, allDay } = reminderStart(e);
-    Actions.insertCalendarEvent(e.text, begin.getTime(), allDay);
     const when = allDay ? dayPhrase(begin) : `${dayPhrase(begin)} at ${clockTime(begin.getHours(), begin.getMinutes())}`;
+    // Plan 8.2: save it directly; null means no calendar account, so fall back to the editor.
+    const id = handsFree(ctx) && (await mayWriteCalendar()) ? Actions.insertEventDirect(e.text, begin.getTime(), allDay) : null;
+    if (id != null) {
+      return {
+        message: `Reminder saved for ${when}.`,
+        view: { when, saved: true },
+        undo: () =>
+          Actions.deleteEvent(id)
+            ? { ok: true, message: 'Reminder removed.' }
+            : { ok: false, message: "I couldn't remove it. You can delete it in your calendar." },
+      };
+    }
+    Actions.insertCalendarEvent(e.text, begin.getTime(), allDay);
     return { message: `Reminder ready for ${when}. Tap Save to keep it.`, view: { when } };
   },
   async send_message(e, pick) {
-    const c = await contactFor(e.contact, pick);
+    const { c } = await contactFor(e.contact, pick);
     const body = encodeURIComponent(e.text);
     const app = e.app === 'whatsapp' ? 'WhatsApp' : 'SMS';
     if (e.app === 'whatsapp') {
@@ -115,11 +191,27 @@ const handlers: Record<string, (e: E, pick?: Contact) => Promise<Done>> = {
     if (!c) return { message: `I couldn't find ${e.contact}, so pick who it goes to, then tap Send.`, view: { to: null, app } };
     return { message: `Message to ${c.name} is ready. Tap Send.`, view: { to: c.name, app } };
   },
-  async call_contact(e, pick) {
-    const c = await contactFor(e.contact, pick);
+  async call_contact(e, pick, ctx) {
+    const { c, clear } = await contactFor(e.contact, pick);
     if (!c) throw new Sorry(`I couldn't find ${e.contact} in your contacts.`);
-    await Linking.openURL(`tel:${encodeURIComponent(c.number)}`);
-    return { message: `Ready to call ${c.name}. Tap Call.`, view: { to: c.name, number: c.number } };
+    const view = { to: c.name, number: c.number };
+    // Plan 8.4: all conditions, cheapest first; mayAutoCall last because it can ask the user.
+    if (handsFree(ctx) && clear && autoDialable(c.number) && (await mayAutoCall())) {
+      return {
+        message: `Calling ${c.name}.`,
+        view: { ...view, auto: true },
+        countdown: {
+          seconds: CALL_COUNTDOWN_S,
+          run: async () => {
+            if (Actions.placeCall(c.number)) return { ok: true, message: `Calling ${c.name}.`, view: { ...view, started: true } };
+            await dial(c.number); // permission revoked meanwhile: the dialer still works
+            return { ok: true, message: `Ready to call ${c.name}. Tap Call.`, view };
+          },
+        },
+      };
+    }
+    await dial(c.number);
+    return { message: `Ready to call ${c.name}. Tap Call.`, view };
   },
   async play_media(e) {
     const q = encodeURIComponent(e.query);
@@ -192,10 +284,13 @@ export const UNKNOWN: Record<string, string> = {
   'missing destination': 'Where do you want to go?',
 };
 
-/** Runs the handler for an already-validated parse; `pick` is the contact chosen from a picker. Never throws. */
-export async function execute(p: Parsed, pick?: Contact): Promise<ActionResult> {
+/**
+ * Runs the handler for an already-validated parse; `pick` is the contact chosen from a picker. Never throws.
+ * Without a `source` (or from a link) nothing runs hands-free: calls open the dialer, reminders the editor.
+ */
+export async function execute(p: Parsed, pick?: Contact, ctx: RunContext = {}): Promise<ActionResult> {
   try {
-    const done = await handlers[p.intent](p.entities, pick);
+    const done = await handlers[p.intent](p.entities, pick, ctx);
     return { ok: true, ...done };
   } catch (err) {
     if (err instanceof Choose) return { ok: true, message: `Which ${err.name}?`, choices: err.choices };

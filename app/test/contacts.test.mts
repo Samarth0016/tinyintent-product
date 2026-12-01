@@ -20,3 +20,31 @@ t('preya', ['Priya']);                          // 1 letter off (5 letters)
 t('mehta', ['Dr. Mehta']);
 t('tim', []);                                   // 3 letters: no fuzzy
 t('xyz', []);
+
+// Plan 8.4/8.5: match tier and which numbers may be dialled without the dialer.
+import { autoDialable, matchContactsTiered, CLEAR_TIER } from '../src/core/contacts.ts';
+const check = (label: string, ok: boolean) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+  if (!ok) process.exitCode = 1;
+};
+check('"mom" is a clear match', matchContactsTiered('mom', all).tier >= CLEAR_TIER);
+check('"rahul sharma" is a clear match', matchContactsTiered('rahul sharma', all).tier >= CLEAR_TIER);
+check('"raj" (start of a word) is not clear', matchContactsTiered('raj', all).tier < CLEAR_TIER);
+check('"preya" (near miss) is not clear', matchContactsTiered('preya', all).tier < CLEAR_TIER);
+const dial = (n: string, want: boolean) => check(`autoDialable(${JSON.stringify(n)}) = ${want}`, autoDialable(n) === want);
+dial('+91 98765 43210', true);
+dial('09876543210', true);
+dial('9876543210', true);
+dial('919876543210', true);
+dial('0091 98765 43210', true);
+dial('011-2345-6789', true);   // Delhi landline
+dial('080 2345 6789', true);   // Bengaluru landline
+dial('112', false);            // emergency
+dial('108', false);
+dial('121', false);            // operator short code
+dial('*123#', false);          // USSD
+dial('1800 123 4567', false);  // toll-free
+dial('1900123456', false);     // premium
+dial('+1 415 555 0100', false); // international
+dial('56161', false);          // SMS short code
+dial('', false);

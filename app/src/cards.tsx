@@ -15,9 +15,10 @@ export type Face = { title: string; detail?: string; hint?: string; tone?: Tone 
 const FACES: Record<string, (e: E, v: Resolved) => Face> = {
   set_timer: (e) => ({ title: clockDuration(e.duration_seconds), detail: e.label ?? 'Timer running', hint: 'In your Clock app' }),
   set_alarm: (e, v) => ({ title: String(v.clock), detail: [e.label, v.repeat].filter(Boolean).join(' · ') || 'Alarm on', hint: 'In your Clock app' }),
-  create_reminder: (e, v) => ({ title: e.text, detail: String(v.when), hint: 'Tap Save in your calendar' }),
+  create_reminder: (e, v) => ({ title: e.text, detail: String(v.when), hint: v.saved ? 'Saved in your calendar' : 'Tap Save in your calendar' }),
   send_message: (e, v) => ({ title: v.to ? `To ${v.to}` : 'Pick who it goes to', detail: `“${e.text}”`, hint: `${v.app} · tap Send` }),
-  call_contact: (_, v) => ({ title: String(v.to), detail: String(v.number), hint: 'Tap Call' }),
+  // auto: the countdown under the card says what happens next; started: the call is on.
+  call_contact: (_, v) => ({ title: String(v.to), detail: String(v.number), hint: v.started ? 'Call started' : v.auto ? undefined : 'Tap Call' }),
   play_media: (e, v) => ({ title: e.query, detail: `${v.app}${v.inBrowser ? ' in the browser' : ''}` }),
   open_app: (_, v) => ({ title: String(v.label), detail: 'Opened' }),
   flashlight: (e) => ({ title: e.state === 'on' ? 'Flashlight on' : 'Flashlight off' }),

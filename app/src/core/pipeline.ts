@@ -1,4 +1,4 @@
-import { execute, type ActionResult } from './actions';
+import { execute, type ActionResult, type Source } from './actions';
 import type { Contact } from './contacts';
 import { lastStages, loadModel, parseCommand, warmUp, type DecodeMode, type ParseResult } from './llm';
 import { DEFAULT_MODEL, DEFAULT_THREADS, type ModelInfo } from './models';
@@ -33,7 +33,8 @@ export function preload(): Promise<number> {
   });
 }
 
-export type RunOptions = { model: ModelInfo; threads: number; mode: DecodeMode; exec: boolean };
+/** `source`: who asked (plan 8.4). Only 'voice' and 'text' may run hands-free; leave it out for anything else. */
+export type RunOptions = { model: ModelInfo; threads: number; mode: DecodeMode; exec: boolean; source?: Source };
 export const DEFAULT_RUN: RunOptions = { model: DEFAULT_MODEL, threads: DEFAULT_THREADS, mode: 'auto', exec: true };
 export type Stages = Record<string, number | string>;
 export type RunResult = { input: string; parse: ParseResult; action: ActionResult | null; stages?: Stages };
@@ -65,7 +66,7 @@ export function runCommand(input: string, o: RunOptions = DEFAULT_RUN): Promise<
     const dispatched = Date.now();
     let action: ActionResult | null = null;
     if (o.exec && parse.parsed) {
-      action = await execute(parse.parsed);
+      action = await execute(parse.parsed, undefined, { source: o.source, retried: !!parse.retried });
       console.log(`[tinyintent] action ${JSON.stringify({ ok: action.ok, message: action.message })}`);
     }
     const done = Date.now();
@@ -90,8 +91,8 @@ export function runCommand(input: string, o: RunOptions = DEFAULT_RUN): Promise<
 }
 
 /** FR-25: the user picked one of several matching contacts; run the same action for that person. */
-export async function pickContact(r: RunResult, pick: Contact): Promise<RunResult> {
-  const action = await execute(r.parse.parsed!, pick);
+export async function pickContact(r: RunResult, pick: Contact, source?: Source): Promise<RunResult> {
+  const action = await execute(r.parse.parsed!, pick, { source, retried: !!r.parse.retried });
   console.log(`[tinyintent] action ${JSON.stringify({ ok: action.ok, message: action.message })}`);
   return { ...r, action };
 }

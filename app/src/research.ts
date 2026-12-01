@@ -76,7 +76,8 @@ function handle(url: string, ui: ResearchHooks) {
   if (u.host === 'parse') {
     ui.status('Running a command from the PC…');
     const exec = q('exec') === '1';
-    runCommand(q('text') ?? '', { model: findModel(q('model')), threads, mode: modes[0] ?? 'auto', exec }).then((r) => {
+    // source 'link': a link may come from any web page or app, so nothing it runs is hands-free (plan 8.4).
+    runCommand(q('text') ?? '', { model: findModel(q('model')), threads, mode: modes[0] ?? 'auto', exec, source: 'link' }).then((r) => {
       ui.status('');
       ui.result(r);
     }, failed);
