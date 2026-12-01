@@ -59,14 +59,14 @@ export async function checkVoice(): Promise<VoiceState> {
 }
 
 /** FR-11: the system's one-time offline pack download. It is the only step that needs the internet, and the user starts it. */
-export async function downloadPack(lang: string): Promise<string> {
+export async function downloadPack(lang: string): Promise<{ ready: boolean; message: string }> {
   try {
     const r = await ASR.androidTriggerOfflineModelDownload({ locale: lang });
     return r.status === 'download_success'
-      ? 'Offline voice is ready.'
-      : 'Follow the steps to download offline voice. Typing works meanwhile.';
+      ? { ready: true, message: 'Offline voice is ready.' }
+      : { ready: false, message: 'Follow the steps to download offline voice. Typing works meanwhile.' };
   } catch {
-    return "The offline voice download didn't start. Typing works meanwhile.";
+    return { ready: false, message: "The offline voice download didn't start. Typing works meanwhile." };
   }
 }
 
@@ -85,7 +85,7 @@ export type Listening = { stop(): void; done: Promise<Heard> };
  * One utterance. `onPartial` gets the words as they're recognized. `asrMs` is NFR-13's first stage: from the end of
  * speech (or the stop tap) to the final text.
  */
-export function listen(lang: string, service: string | null, onPartial: (text: string) => void): Listening {
+export function listen(lang: string, service: string | null, onPartial: (text: string) => void, onLevel?: (level: number) => void): Listening {
   let maxVolume = -2; // the recognizer's input level, -2..10; below 0 is inaudible
   let speechEnd = 0;
   let finalAt = 0;
@@ -101,7 +101,12 @@ export function listen(lang: string, service: string | null, onPartial: (text: s
       console.log(`[ti-debug] heard ${JSON.stringify({ service, lang, maxVolume: Math.round(maxVolume * 10) / 10, ...h })}`);
       resolve(h);
     };
-    subs.push(ASR.addListener('volumechange', (e) => (maxVolume = Math.max(maxVolume, e.value))));
+    subs.push(
+      ASR.addListener('volumechange', (e) => {
+        maxVolume = Math.max(maxVolume, e.value);
+        onLevel?.(Math.max(0, Math.min(10, e.value))); // the orb follows the voice, 0–10 every 200 ms
+      }),
+    );
     subs.push(ASR.addListener('speechend', () => (speechEnd = speechEnd || Date.now())));
     subs.push(
       ASR.addListener('result', (e) => {
@@ -157,12 +162,13 @@ async function localVoice(lang: string): Promise<Speech.Voice | null> {
   return chosenVoice;
 }
 
-/** FR-24: speak a result. Says nothing rather than use a network voice. */
-export async function speak(text: string, lang: string) {
+/** FR-24: speak a result. Says nothing rather than use a network voice. `onSpeaking` drives the orb's Speaking mood. */
+export async function speak(text: string, lang: string, onSpeaking?: (on: boolean) => void) {
   const v = await localVoice(lang);
   if (!v) return;
   Speech.stop();
-  Speech.speak(text, { language: v.language, voice: v.identifier });
+  const off = () => onSpeaking?.(false);
+  Speech.speak(text, { language: v.language, voice: v.identifier, onStart: () => onSpeaking?.(true), onDone: off, onStopped: off, onError: off });
 }
 
 export const stopSpeaking = () => Speech.stop();

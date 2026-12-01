@@ -1,6 +1,8 @@
 import { StyleSheet, Text, View } from 'react-native';
+import app from '../../app.json';
+import { Orb } from '../orb';
 import { theme } from '../theme';
-import { Button, P, Screen } from '../ui';
+import { Button, P, TOP, Tile, useReduceMotion } from '../ui';
 import type { Phase } from './Home';
 
 // FR-30: first run, one screen. What the app is, the promise, and one command to try. No permission screen: the
@@ -8,23 +10,42 @@ import type { Phase } from './Home';
 // model isn't on the phone (its delivery is decision D3).
 
 export function WelcomeScreen({ phase, onStart }: { phase: Phase; onStart: () => void }) {
+  const reduce = useReduceMotion();
   return (
-    <Screen title="TinyIntent">
-      <P>An assistant for your phone that works offline.</P>
-      <View style={s.promise}>
-        <Text style={s.promiseText}>Nothing you say or type leaves this phone.</Text>
+    <View style={s.root}>
+      <View style={s.hero}>
+        <Orb mood="idle" size={136} animate={!reduce} decorative />
+        <Text style={s.name} accessibilityRole="header">
+          {app.expo.name}
+        </Text>
+        <Text style={s.tagline}>An assistant for your phone that works offline.</Text>
       </View>
-      <P muted>Try it: tap the microphone and say</P>
-      <Text style={s.sample}>“Set a timer for one minute”</Text>
-      {phase === 'missing' && <P muted>The language model isn't on this phone yet, so typing and voice won't work until it is.</P>}
-      <View style={{ height: theme.space.l }} />
-      <Button label="Start" onPress={onStart} />
-    </Screen>
+      <View style={s.bottom}>
+        <View style={s.promise}>
+          <Tile icon="private" color={theme.color.ok} size={40} />
+          <Text style={s.promiseText}>Nothing you say or type leaves this phone.</Text>
+        </View>
+        <View style={s.tryIt}>
+          <P muted>Try it: tap the bubble and say</P>
+          <Text style={s.sample}>“Set a timer for one minute”</Text>
+        </View>
+        {phase === 'missing' && <P muted>The language model isn't on this phone yet, so typing and voice won't work until it is.</P>}
+        <Button kind="big" label="Start" onPress={onStart} />
+      </View>
+    </View>
   );
 }
 
+const c = theme.color;
+const F = theme.font;
 const s = StyleSheet.create({
-  promise: { padding: theme.space.m, borderRadius: theme.radius.m, backgroundColor: theme.color.surface, marginVertical: theme.space.s },
-  promiseText: { fontSize: theme.font.body, fontWeight: '600', color: theme.color.text },
-  sample: { fontSize: theme.font.title - 6, fontWeight: '600', color: theme.color.text },
+  root: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, backgroundColor: c.bg, paddingTop: TOP + 32, paddingHorizontal: 20, paddingBottom: theme.inset.bottom + theme.space.l },
+  hero: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
+  name: { fontFamily: F.display, fontSize: F.brand, lineHeight: 44, letterSpacing: -0.8, color: c.text },
+  tagline: { maxWidth: 280, textAlign: 'center', fontFamily: F.text, fontSize: F.sentence, lineHeight: 27, color: c.text },
+  bottom: { gap: 18 },
+  promise: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: theme.space.m, borderRadius: theme.radius.m, backgroundColor: c.surface, borderWidth: 1.5, borderColor: c.cardLine },
+  promiseText: { flex: 1, fontFamily: F.textBold, fontSize: F.body, lineHeight: 23, color: c.text },
+  tryIt: { gap: 6, paddingHorizontal: theme.space.xs },
+  sample: { fontFamily: F.displayMedium, fontSize: F.heading, lineHeight: 30, color: c.text },
 });

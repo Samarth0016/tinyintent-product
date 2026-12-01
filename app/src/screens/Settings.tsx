@@ -1,9 +1,12 @@
 import { useMemo } from 'react';
+import { StyleSheet, View } from 'react-native';
 import Actions from '../../modules/tinyintent-actions';
 import app from '../../app.json';
 import { DEFAULT_MODEL } from '../core/models';
 import { setSettings, useSettings } from '../store';
-import { P, Row, Screen, Section, Toggle } from '../ui';
+import { theme } from '../theme';
+import { Block, Group, P, Row, Screen, Tile, Toggle } from '../ui';
+import { readNotes } from './Notes';
 
 // FR-32: as few settings as possible. Spoken answers, notes, and About. The Developer screen is behind a long-press on
 // the version (FR-33). "Delete model" waits for D3 (how the model reaches the phone), so there is a way to get it back.
@@ -18,21 +21,35 @@ export function SettingsScreen({ onBack, onNotes, onDeveloper }: { onBack: () =>
     const total = sum('models') + sum('prompt-cache') + sum('results') + sum('');
     return { model, total };
   }, []);
+  const notes = useMemo(() => readNotes().length, []);
+  const version = `${app.expo.version} (${app.expo.android.versionCode})`;
   return (
     <Screen title="Settings" onBack={onBack}>
-      <Toggle
-        label="Spoken answers"
-        hint="Answer out loud after a voice command."
-        value={settings.spoken}
-        onChange={(spoken) => setSettings({ spoken })}
-      />
-      <Row label="Notes" value="›" onPress={onNotes} />
+      <Group>
+        <Toggle
+          label="Spoken answers"
+          hint="Answer out loud after a voice command."
+          value={settings.spoken}
+          onChange={(spoken) => setSettings({ spoken })}
+        />
+        <Row label="Notes" value={notes ? String(notes) : undefined} chevron onPress={onNotes} />
+      </Group>
 
-      <Section title="About" />
-      <P>Everything runs on this phone. Nothing you say or type is sent anywhere, and the app has no internet access.</P>
-      <Row label="Version" value={`${app.expo.version} (${app.expo.android.versionCode})`} onLongPress={onDeveloper} />
-      <Row label="Language model" value={`${DEFAULT_MODEL.label} · ${storage.model ? mb(storage.model) : 'not installed'}`} />
-      <Row label="Storage used" value={mb(storage.total)} />
+      <Block title="About">
+        <Group>
+          <View style={s.promise}>
+            <Tile icon="private" color={theme.color.ok} />
+            <P style={{ flex: 1 }}>Everything runs on this phone. Nothing you say or type is sent anywhere, and the app has no internet access.</P>
+          </View>
+          <Row label="Version" value={version} onLongPress={onDeveloper} a11yLabel={`Version ${version}. Long-press for developer options.`} />
+          <Row label="Language model" value={`${DEFAULT_MODEL.label} · ${storage.model ? mb(storage.model) : 'not installed'}`} />
+          <Row label="Storage used" value={mb(storage.total)} />
+        </Group>
+      </Block>
     </Screen>
   );
 }
+
+const s = StyleSheet.create({
+  promise: { flexDirection: 'row', gap: 12, padding: 18 },
+});
