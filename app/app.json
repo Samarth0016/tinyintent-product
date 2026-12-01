@@ -26,7 +26,8 @@
     },
     "plugins": [
       "llama.rn",
-      "expo-speech-recognition"
+      "expo-speech-recognition",
+      "./plugins/with-fonts"
     ]
   }
 }

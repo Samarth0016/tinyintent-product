@@ -1,74 +1,319 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import type { IconName } from './art';
 import { SETTING_NAMES, type View as Resolved } from './core/actions';
-import { clockDuration } from './core/time';
+import type { Contact } from './core/contacts';
 import type { RunResult } from './core/pipeline';
-import { theme } from './theme';
+import { clockDuration } from './core/time';
+import { alpha, theme } from './theme';
+import { Icon, Tile } from './ui';
 
 // FR-20: one result card per intent, showing what happened or what the user still has to tap.
 // The intent contract (SRS section 7): a new intent adds its schema entry, its handler in core/actions.ts and one
 // entry in FACES below. Nothing else.
+//
+// One shell (Claude Design "Result card system"): a label row with a 36 dp icon tile, the intent and its status (Done
+// when the phone did it, Ready when the user's tap is still needed), then the value (Outfit 56 for numbers, 26 for
+// words), a detail line, and a hint (muted, or an apricot pill when the next tap is the user's).
 
 type E = Record<string, any>;
-export type Tone = 'done' | 'ask' | 'warn';
-export type Face = { title: string; detail?: string; hint?: string; tone?: Tone };
+/** done: the phone did it. ready: the user taps Send, Call or Save. ask/pick: one more thing. unclear/warn: calm failures. */
+export type Tone = 'done' | 'ready' | 'saved' | 'ask' | 'pick' | 'unclear' | 'warn' | 'plain';
+export type Face = {
+  icon: IconName;
+  label: string;
+  tone: Tone;
+  hero?: string; // 56 dp: countdown, time, percentage
+  title?: string; // 26 dp
+  detail?: string;
+  hint?: string; // muted line
+  tap?: string; // what the user still has to tap (apricot pill)
+  sentence?: string; // 19 dp: not understood, failures
+  person?: { name: string; number: string }; // call: avatar, name, number
+  torch?: boolean; // flashlight: the switch shows the new state
+  level?: number; // volume: 0–100, ten bars
+  notes?: boolean; // "See your notes"
+};
 
-const FACES: Record<string, (e: E, v: Resolved) => Face> = {
-  set_timer: (e) => ({ title: clockDuration(e.duration_seconds), detail: e.label ?? 'Timer running', hint: 'In your Clock app' }),
-  set_alarm: (e, v) => ({ title: String(v.clock), detail: [e.label, v.repeat].filter(Boolean).join(' · ') || 'Alarm on', hint: 'In your Clock app' }),
-  create_reminder: (e, v) => ({ title: e.text, detail: String(v.when), hint: v.saved ? 'Saved in your calendar' : 'Tap Save in your calendar' }),
-  send_message: (e, v) => ({ title: v.to ? `To ${v.to}` : 'Pick who it goes to', detail: `“${e.text}”`, hint: `${v.app} · tap Send` }),
+const FACES: Record<string, (e: E, v: Resolved) => Omit<Face, 'tone'> & { tone?: Tone }> = {
+  set_timer: (e) => ({ icon: 'timer', label: 'Timer', hero: clockDuration(e.duration_seconds), detail: e.label ?? 'Timer running', hint: 'In your Clock app' }),
+  set_alarm: (e, v) => ({
+    icon: 'alarm',
+    label: 'Alarm',
+    hero: String(v.clock),
+    detail: [e.label, v.repeat].filter(Boolean).join(' · ') || 'Alarm on',
+    hint: 'In your Clock app',
+  }),
+  // saved: written straight to the calendar (plan 8.2); otherwise the editor is open and waits for Save.
+  create_reminder: (e, v) =>
+    v.saved
+      ? { icon: 'calendar', label: 'Reminder', tone: 'saved', title: e.text, detail: String(v.when), hint: 'Saved in your calendar' }
+      : { icon: 'calendar', label: 'Reminder', tone: 'ready', title: e.text, detail: String(v.when), tap: 'Tap Save in your calendar' },
+  send_message: (e, v) => ({
+    icon: 'message',
+    label: 'Message',
+    tone: 'ready',
+    title: v.to ? `To ${v.to}` : 'Pick who it goes to',
+    detail: `“${e.text}”`,
+    tap: `${v.app} · tap Send`,
+  }),
   // auto: the countdown under the card says what happens next; started: the call is on.
-  call_contact: (_, v) => ({ title: String(v.to), detail: String(v.number), hint: v.started ? 'Call started' : v.auto ? undefined : 'Tap Call' }),
-  play_media: (e, v) => ({ title: e.query, detail: `${v.app}${v.inBrowser ? ' in the browser' : ''}` }),
-  open_app: (_, v) => ({ title: String(v.label), detail: 'Opened' }),
-  flashlight: (e) => ({ title: e.state === 'on' ? 'Flashlight on' : 'Flashlight off' }),
-  set_volume: (e, v) => ({ title: e.action === 'mute' ? 'Muted' : `${v.pct}%`, detail: 'Media volume' }),
-  open_setting: (e) => ({ title: SETTING_NAMES[e.setting], detail: 'Settings opened' }),
-  web_search: (e) => ({ title: e.query, detail: 'Web search' }),
-  navigate: (e, v) => ({ title: e.destination, detail: `Directions${e.mode ? `, ${e.mode}` : ''}${v.inBrowser ? ' in the browser' : ''}` }),
-  add_note: (e) => ({ title: e.text, detail: 'Saved to your notes, on this phone' }),
+  call_contact: (_, v) => ({
+    icon: 'phone',
+    label: 'Call',
+    tone: v.started ? 'done' : 'ready',
+    person: { name: String(v.to), number: String(v.number) },
+    hint: v.started ? 'Call started' : undefined,
+    tap: v.started || v.auto ? undefined : 'Tap Call',
+  }),
+  play_media: (e, v) => ({ icon: 'play', label: 'Playing', title: e.query, detail: `${v.app}${v.inBrowser ? ' in the browser' : ''}` }),
+  open_app: (_, v) => ({ icon: 'apps', label: 'App', title: String(v.label), detail: 'Opened' }),
+  flashlight: (e) => ({ icon: 'flashlight', label: 'Flashlight', title: e.state === 'on' ? 'Flashlight on' : 'Flashlight off', torch: e.state === 'on' }),
+  set_volume: (e, v) => ({
+    icon: 'volume',
+    label: 'Volume',
+    hero: e.action === 'mute' ? 'Muted' : `${v.pct}%`,
+    level: e.action === 'mute' ? 0 : Number(v.pct),
+    detail: 'Media volume',
+  }),
+  open_setting: (e) => ({ icon: 'sliders', label: 'Setting', title: SETTING_NAMES[e.setting], detail: 'Settings opened' }),
+  web_search: (e) => ({ icon: 'search', label: 'Search', title: e.query, detail: 'Web search' }),
+  navigate: (e, v) => ({
+    icon: 'navigate',
+    label: 'Directions',
+    title: e.destination,
+    detail: `Directions${e.mode ? `, ${e.mode}` : ''}${v.inBrowser ? ' in the browser' : ''}`,
+  }),
+  add_note: (e) => ({ icon: 'note', label: 'Note', tone: 'saved', title: e.text, detail: 'Saved to your notes, on this phone', notes: true }),
+};
+
+/** FR-23: what the asking card is about, from the "missing ..." reason. */
+const MISSING: Record<string, { icon: IconName; label: string }> = {
+  'missing duration': { icon: 'timer', label: 'Timer' },
+  'missing time': { icon: 'alarm', label: 'Alarm' },
+  'missing text': { icon: 'note', label: 'One more thing' },
+  'missing contact': { icon: 'person', label: 'Contact' },
+  'missing query': { icon: 'search', label: 'Search' },
+  'missing app': { icon: 'apps', label: 'App' },
+  'missing destination': { icon: 'navigate', label: 'Directions' },
 };
 
 export const NOT_UNDERSTOOD = "Sorry, I didn't get that. Try saying it another way.";
+const unclear = (label: string, sentence: string): Face => ({ icon: 'dots', label, tone: 'unclear', sentence });
+export const failure = (sentence: string): Face => ({ icon: 'info', label: 'Couldn’t finish', tone: 'warn', sentence });
 
 /** The card for one finished command, and the sentence to show under it (and speak, for voice commands). */
 export function faceFor(r: RunResult): { face: Face; say: string } {
   const p = r.parse.parsed;
-  if (!p) return { face: { title: NOT_UNDERSTOOD, tone: 'warn' }, say: NOT_UNDERSTOOD };
+  if (!p) return { face: unclear('Not understood', NOT_UNDERSTOOD), say: NOT_UNDERSTOOD };
   const a = r.action;
-  if (!a) return { face: { title: p.intent, detail: 'Understood, not run (research link)' }, say: '' };
-  if (a.choices) return { face: { title: a.message, detail: 'Pick one below.', tone: 'ask' }, say: a.message };
-  if (!a.ok) return { face: { title: a.message, tone: 'warn' }, say: a.message };
+  if (!a) return { face: { icon: 'info', label: 'Research link', tone: 'plain', title: p.intent, detail: 'Understood, not run' }, say: '' };
+  if (a.choices) {
+    const label = p.intent === 'send_message' ? 'Message' : 'Call';
+    return { face: { icon: 'person', label, tone: 'pick', title: a.message, detail: 'Pick one below.' }, say: a.message };
+  }
+  if (!a.ok) return { face: failure(a.message), say: a.message };
   if (p.intent === 'unknown') {
-    const missing = String(p.entities.reason).startsWith('missing');
-    return { face: { title: a.message, tone: missing ? 'ask' : 'warn' }, say: a.message };
+    const reason = String(p.entities.reason);
+    if (reason.startsWith('missing')) {
+      const m = MISSING[reason] ?? { icon: 'dots' as const, label: 'One more thing' };
+      return { face: { ...m, tone: 'ask', title: a.message, hint: 'Finish it below, or tap to say it' }, say: a.message };
+    }
+    if (reason === 'chit-chat') return { face: unclear('Not a chat', a.message), say: a.message };
+    if (reason === 'gibberish') return { face: unclear('Not understood', a.message), say: a.message };
+    return { face: unclear('Can’t do that yet', a.message), say: a.message };
   }
   return { face: { tone: 'done', ...FACES[p.intent](p.entities, a.view ?? {}) }, say: a.message };
 }
 
-export function ResultCard({ face }: { face: Face }) {
-  const tone = face.tone ?? 'done';
+const c = theme.color;
+const F = theme.font;
+const TONE = {
+  done: { color: c.accent, line: c.cardLine },
+  ready: { color: c.accent, line: c.cardLine },
+  saved: { color: c.accent, line: c.cardLine },
+  plain: { color: c.accent, line: c.cardLine },
+  ask: { color: c.ask, line: c.askLine },
+  pick: { color: c.ask, line: c.askLine },
+  unclear: { color: c.unclear, line: c.cardLine },
+  warn: { color: c.warn, line: c.warnLine },
+} as const;
+
+function Status({ tone }: { tone: Tone }) {
+  if (tone === 'done' || tone === 'saved') {
+    return (
+      <View style={s.status}>
+        <Icon name="check" size={16} color={c.ok} />
+        <Text style={[s.statusText, { color: c.ok }]}>{tone === 'saved' ? 'Saved' : 'Done'}</Text>
+      </View>
+    );
+  }
+  if (tone === 'ready' || tone === 'ask') {
+    const color = tone === 'ask' ? c.ask : c.accent;
+    return (
+      <View style={s.status}>
+        <View style={[s.dot, { backgroundColor: color }]} />
+        <Text style={[s.statusText, { color }]}>{tone === 'ask' ? 'One more thing' : 'Ready'}</Text>
+      </View>
+    );
+  }
+  return null;
+}
+
+const initials = (n: string) =>
+  n
+    .replace(/\(.*\)/, '')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w[0] ?? '')
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+type CardProps = { face: Face; choices?: Contact[]; onPick?: (c: Contact) => void; picking?: boolean; onNotes?: () => void };
+
+export function ResultCard({ face, choices, onPick, picking, onNotes }: CardProps) {
+  const t = TONE[face.tone];
+  const quiet = face.tone === 'unclear' || face.tone === 'warn';
   return (
-    <View style={[s.card, tone !== 'done' && s.quiet]} accessible accessibilityRole="summary">
-      <Text style={[tone === 'done' ? s.title : s.sentence, tone === 'warn' && { color: theme.color.warn }]}>{face.title}</Text>
-      {!!face.detail && <Text style={s.detail}>{face.detail}</Text>}
-      {!!face.hint && <Text style={s.hint}>{face.hint}</Text>}
+    <View style={[s.card, { borderColor: t.line }, quiet && { gap: 10 }]}>
+      <View style={[s.head, !quiet && { marginBottom: theme.space.xs }]}>
+        <Tile icon={face.icon} color={t.color} />
+        <Text style={s.label}>{face.label}</Text>
+        <Status tone={face.tone} />
+      </View>
+
+      {!!face.hero && (
+        <Text style={s.hero} maxFontSizeMultiplier={1.3} numberOfLines={1} adjustsFontSizeToFit>
+          {face.hero}
+        </Text>
+      )}
+      {face.level !== undefined && (
+        <View style={s.bars} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          {Array.from({ length: 10 }, (_, i) => (
+            <View key={i} style={[s.bar, { backgroundColor: i < Math.round((face.level ?? 0) / 10) ? c.accent : c.line }]} />
+          ))}
+        </View>
+      )}
+      {face.person && (
+        <View style={s.person}>
+          <View style={s.avatar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <Text style={s.avatarText}>{initials(face.person.name)}</Text>
+          </View>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={s.title}>{face.person.name}</Text>
+            <Text style={[s.detail, { color: c.muted }]}>{face.person.number}</Text>
+          </View>
+        </View>
+      )}
+      {!!face.title && (
+        <View style={face.torch !== undefined && s.torchRow}>
+          <Text style={[s.title, face.torch !== undefined && { flex: 1 }]}>{face.title}</Text>
+          {face.torch !== undefined && (
+            <View style={[s.torch, face.torch ? s.torchOn : { backgroundColor: c.line }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <View style={[s.torchKnob, face.torch ? { left: 32, backgroundColor: c.onAccent } : { left: 4, backgroundColor: c.text }]} />
+            </View>
+          )}
+        </View>
+      )}
+      {!!face.detail && <Text style={[s.detail, face.tone === 'pick' && { color: c.muted }]}>{face.detail}</Text>}
+      {!!face.sentence && <Text style={s.sentence}>{face.sentence}</Text>}
+
+      {!!face.hint && (
+        <View style={s.hint}>
+          <Icon name={face.tone === 'ask' ? 'arrowDown' : 'clock'} size={16} color={c.muted} />
+          <Text style={s.hintText}>{face.hint}</Text>
+        </View>
+      )}
+      {!!face.tap && (
+        <View style={s.tap}>
+          <Icon name="arrowRight" size={16} color={c.accentText} />
+          <Text style={s.tapText}>{face.tap}</Text>
+        </View>
+      )}
+      {face.notes && onNotes && (
+        <Pressable onPress={onNotes} style={s.link} accessibilityRole="link">
+          <Text style={s.linkText}>See your notes</Text>
+          <Icon name="chevronRight" size={16} color={c.accent} />
+        </Pressable>
+      )}
+
+      {!!choices?.length && (
+        <View style={s.choices}>
+          {choices.map((p) => (
+            <Pressable
+              key={`${p.name}${p.number}`}
+              style={({ pressed }) => [s.choice, pressed && { backgroundColor: c.line }]}
+              onPress={() => onPick?.(p)}
+              disabled={picking}
+              accessibilityRole="button"
+              accessibilityLabel={`${face.label} ${p.name}, ${p.number}`}
+            >
+              <View style={s.choiceAvatar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <Text style={s.choiceInitials}>{initials(p.name)}</Text>
+              </View>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={s.choiceName}>{p.name}</Text>
+                <Text style={s.choiceNumber}>{p.number}</Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={c.muted} />
+            </Pressable>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  card: {
-    padding: theme.space.l,
-    borderRadius: theme.radius.m,
-    backgroundColor: theme.color.surface,
-    borderWidth: 1,
-    borderColor: theme.color.line,
-    gap: theme.space.xs,
+  card: { padding: 20, gap: theme.space.s, borderRadius: theme.radius.l, backgroundColor: c.surface, borderWidth: 1.5 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  label: { flex: 1, fontFamily: F.textBold, fontSize: F.label, color: c.muted },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  statusText: { fontFamily: F.textBold, fontSize: F.small },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  hero: { fontFamily: F.display, fontSize: F.hero, lineHeight: 60, letterSpacing: -1, color: c.text, fontVariant: ['tabular-nums'] },
+  title: { fontFamily: F.display, fontSize: F.title, lineHeight: 31, letterSpacing: -0.26, color: c.text },
+  detail: { fontFamily: F.text, fontSize: F.body, lineHeight: 24, color: c.text },
+  sentence: { fontFamily: F.text, fontSize: F.sentence, lineHeight: 28, color: c.text },
+  hint: { flexDirection: 'row', alignItems: 'center', gap: theme.space.s, marginTop: theme.space.xs },
+  hintText: { flex: 1, fontFamily: F.text, fontSize: F.label, lineHeight: 20, color: c.muted },
+  tap: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.space.s,
+    minHeight: 36,
+    marginTop: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderRadius: theme.radius.pill,
+    backgroundColor: alpha(c.accent, 0.14),
   },
-  quiet: { backgroundColor: theme.color.bg },
-  title: { fontSize: theme.font.hero, fontWeight: '700', color: theme.color.text },
-  sentence: { fontSize: theme.font.body, color: theme.color.text, lineHeight: 24 },
-  detail: { fontSize: theme.font.body, color: theme.color.text },
-  hint: { fontSize: theme.font.small, color: theme.color.muted, marginTop: theme.space.xs },
+  tapText: { fontFamily: F.textBold, fontSize: F.label, color: c.accentText },
+  link: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: theme.touch },
+  linkText: { fontFamily: F.textBold, fontSize: F.label, color: c.accent },
+  bars: { flexDirection: 'row', gap: 5, marginTop: 6, marginBottom: 2 },
+  bar: { flex: 1, height: 12, borderRadius: 6 },
+  person: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  avatar: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: alpha(c.accent, 0.16) },
+  avatarText: { fontFamily: F.display, fontSize: 20, color: c.accentText },
+  torchRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space.m },
+  torch: { width: 64, height: 36, borderRadius: 18 },
+  torchOn: { backgroundColor: c.torch, boxShadow: `0 0 28px ${alpha(c.torch, 0.35)}` },
+  torchKnob: { position: 'absolute', top: 4, width: 28, height: 28, borderRadius: 14 },
+  choices: { gap: theme.space.s, marginTop: theme.space.s },
+  choice: {
+    minHeight: 64,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    backgroundColor: c.surfaceHigh,
+  },
+  choiceAvatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: alpha(c.ask, 0.18) },
+  choiceInitials: { fontFamily: F.textBold, fontSize: F.label, color: c.askText },
+  choiceName: { fontFamily: F.textBold, fontSize: F.body, color: c.text },
+  choiceNumber: { fontFamily: F.text, fontSize: F.label, color: c.muted, fontVariant: ['tabular-nums'] },
 });

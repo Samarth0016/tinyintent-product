@@ -1,5 +1,6 @@
+import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { BackHandler } from 'react-native';
+import { BackHandler, View } from 'react-native';
 import { DEFAULT_MODEL, installedModels } from './src/core/models';
 import { preload } from './src/core/pipeline';
 import { installDevLog } from './src/devlog';
@@ -9,6 +10,7 @@ import { NotesScreen } from './src/screens/Notes';
 import { SettingsScreen } from './src/screens/Settings';
 import { WelcomeScreen } from './src/screens/Welcome';
 import { setSettings, useSettings } from './src/store';
+import { theme } from './src/theme';
 import { checkVoice, type VoiceState } from './src/voice';
 
 // The app shell: model and voice readiness, and a tiny screen stack (no navigation package). Home stays mounted
@@ -47,7 +49,8 @@ export default function App() {
   }, [stack.length]);
 
   return (
-    <>
+    <View style={{ flex: 1, backgroundColor: theme.color.bg }}>
+      <StatusBar style="light" />
       <Home
         phase={phase}
         voice={voice}
@@ -62,6 +65,6 @@ export default function App() {
       )}
       {settings.welcomed && top === 'notes' && <NotesScreen onBack={pop} />}
       {settings.welcomed && top === 'developer' && <DeveloperScreen onBack={pop} voice={voice} />}
-    </>
+    </View>
   );
 }
