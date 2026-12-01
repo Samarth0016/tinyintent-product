@@ -4,7 +4,9 @@
 export const ORB_ART = {
   bodyMask: require('../assets/orb/orb_body_mask.png'),
   bodyRim: require('../assets/orb/orb_body_rim.png'),
+  bodyLight: require('../assets/orb/orb_body_light.png'),
   bodyShade: require('../assets/orb/orb_body_shade.png'),
+  bodySpec: require('../assets/orb/orb_body_spec.png'),
   glow: require('../assets/orb/orb_glow.png'),
   pool: require('../assets/orb/orb_pool.png'),
   ring: require('../assets/orb/orb_ring.png'),
@@ -12,6 +14,9 @@ export const ORB_ART = {
   handShade: require('../assets/orb/orb_hand_shade.png'),
   eyeArc: require('../assets/orb/orb_eye_arc.png'),
 } as const;
+
+/** Where orb_body_spec sits in the 184 × 166 dp body canvas (the body box starts at 2, 2). */
+export const ORB_SPEC = { x: 19, y: 13, w: 94, h: 81 } as const;
 
 export const ICON_ART = {
   timer: require('../assets/icons/timer.png'),

@@ -88,8 +88,16 @@ export const theme = {
       glowSlow: 3600,
       wake: 1600,
       speakCycle: 840,
-      hop: 600,
-      wobble: 600,
+      // The Done hop is ballistic: up to hopHeight dp (at full size) in hopUp ms, so g = 2h/t² ≈ 741 dp/s², and down
+      // again in the same time. The landing squash then settles on the `land` spring (ζ 0.5), from an impact speed.
+      hopUp: 180,
+      hopHeight: 12,
+      crouch: 70,
+      land: { stiffness: 260, damping: 16, velocity: -3 },
+      // The Confused wobble: a torsional spring (ζ 0.42) with a sideways kick in deg/s, settling on the 6° tilt.
+      wobbleSpring: { stiffness: 320, damping: 15, velocity: -270 },
+      // The orb lights the floor from its centre, `floor` × size above it: as it rises the pool dims (1/h²) and spreads.
+      floor: 0.55,
       hands: 160,
       spring: { stiffness: 220, damping: 18 },
       tilt: { stiffness: 180, damping: 14 },

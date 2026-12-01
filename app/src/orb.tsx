@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Animated, Easing, Image, Pressable, View } from 'react-native';
-import { ORB_ART } from './art';
+import { ORB_ART, ORB_SPEC } from './art';
 import { theme, type Mood } from './theme';
 
 // The voice bubble: the one primary button, and the face that shows what the app is doing.
@@ -9,6 +9,11 @@ import { theme, type Mood } from './theme';
 // hands; see scripts/make-assets.mjs) that only move, scale and fade, plus plain Views for the face. Every animation
 // runs on the native driver, so the language model keeps the CPU (NFR-3). Thinking moves only the eyes and the glow.
 // With "Remove animations" (NFR-10) nothing loops and each mood is the still frame from the mood sheet.
+//
+// The light is physically based and baked into those images (scripts/optics.mjs: Blinn-Phong, reflection, Snell,
+// Fresnel). Here it stays right in motion: the key highlight turns back against the tilt (the light doesn't move), the
+// floor pool dims by 1/h² and spreads as the body rises while the halo follows it, the Done hop falls under gravity
+// with area-keeping squash, and the Confused wobble is a torsional spring.
 
 const O = theme.orb;
 const MO = O.motion;
@@ -103,6 +108,7 @@ export function Orb({ mood, size = O.size.full, level = 0, animate = true, onPre
     hands: new Animated.Value(1),
     fade: new Animated.Value(0),
     grow: new Animated.Value(1),
+    sq: new Animated.Value(1), // squash and stretch: height × sq, width ÷ sq (the area stays the same)
   }).current;
 
   // Body crossfade between moods (180 ms); the face swaps at once.
@@ -119,7 +125,8 @@ export function Orb({ mood, size = O.size.full, level = 0, animate = true, onPre
     return () => a.stop();
   }, [mood, animate, v]);
 
-  // The tilt group: springs between poses, the Done hop and the Confused wobble are one-shots.
+  // The tilt group: damped springs between poses (Animated.spring is x'' = −k(x − to) − c·x'). The Done hop and the
+  // Confused wobble are one-shot physics: gravity and a torsional spring (theme.orb.motion has the constants).
   useEffect(() => {
     const p = POSE[mood] ?? {};
     const to = { rot: p.rot ?? 0, sx: p.sx ?? 1, sy: p.sy ?? 1, ty: (p.ty ?? 0) * H };
@@ -128,31 +135,44 @@ export function Orb({ mood, size = O.size.full, level = 0, animate = true, onPre
       v.sx.setValue(to.sx);
       v.sy.setValue(to.sy);
       v.ty.setValue(to.ty);
+      v.sq.setValue(1);
       return;
     }
-    const t = (val: Animated.Value, toValue: number, duration: number) =>
-      Animated.timing(val, { toValue, duration, easing: Easing.out(Easing.quad), useNativeDriver: native });
-    const steps = (val: Animated.Value, keys: number[], ms: number[]) => Animated.sequence(keys.map((x, i) => t(val, x, ms[i])));
+    const t = (val: Animated.Value, toValue: number, duration: number, easing = Easing.out(Easing.quad)) =>
+      Animated.timing(val, { toValue, duration, easing, useNativeDriver: native });
     let a: Animated.CompositeAnimation;
     if (mood === 'done') {
-      const ms = [180, 180, 120, 120]; // keyframes at 30%, 60%, 80% and 100% of 600 ms
+      // A hop under gravity: crouch, then a ballistic rise (out-quad: the speed falls linearly to 0 at the apex) and
+      // fall (in-quad: it grows linearly to the landing). The body stretches along the motion in proportion to its
+      // speed, and the landing squash settles on a spring started at the impact speed.
+      const up = MO.hopUp;
       a = Animated.parallel([
-        steps(v.ty, [-12 * k, 0, 0, 0], ms),
-        steps(v.sx, [0.96, 1.08, 0.98, 1], ms),
-        steps(v.sy, [1.05, 0.92, 1.02, 1], ms),
         t(v.rot, 0, MO.fast),
+        t(v.sx, 1, MO.fast),
+        t(v.sy, 1, MO.fast),
+        Animated.sequence([
+          t(v.sq, 0.95, MO.crouch),
+          Animated.parallel([
+            t(v.ty, -MO.hopHeight * k, up),
+            Animated.sequence([t(v.sq, 1.05, 50), t(v.sq, 1, up - 50, Easing.linear)]),
+          ]),
+          Animated.parallel([t(v.ty, 0, up, Easing.in(Easing.quad)), t(v.sq, 1.05, up, Easing.linear)]),
+          Animated.spring(v.sq, { toValue: 1, ...MO.land, useNativeDriver: native }),
+        ]),
       ]);
     } else if (mood === 'confused') {
+      // A torsional spring: a sideways kick swings it past and back, settling on the puzzled tilt.
       a = Animated.parallel([
-        steps(v.rot, [-7, 6, -3, 6], [150, 150, 150, 150]),
+        Animated.spring(v.rot, { toValue: to.rot, ...MO.wobbleSpring, useNativeDriver: native }),
         t(v.sx, 1, MO.fast),
         t(v.sy, 1, MO.fast),
         t(v.ty, 0, MO.fast),
+        t(v.sq, 1, MO.fast),
       ]);
     } else {
       const spring = mood === 'asking' ? MO.tilt : MO.spring;
       const sp = (val: Animated.Value, toValue: number) => Animated.spring(val, { toValue, ...spring, useNativeDriver: native });
-      a = Animated.parallel([sp(v.rot, to.rot), sp(v.sx, to.sx), sp(v.sy, to.sy), sp(v.ty, to.ty)]);
+      a = Animated.parallel([sp(v.rot, to.rot), sp(v.sx, to.sx), sp(v.sy, to.sy), sp(v.ty, to.ty), sp(v.sq, 1)]);
     }
     a.start();
     return () => a.stop();
@@ -243,24 +263,41 @@ export function Orb({ mood, size = O.size.full, level = 0, animate = true, onPre
   const d = useMemo(() => {
     const lvScale = v.level.interpolate({ inputRange: [0, 10], outputRange: [1, 1.12] });
     const slow = BREATHES_SLOW.has(mood);
+    const floatY = v.breathe.interpolate({ inputRange: [0, 1], outputRange: [0, slow ? 0 : -3 * k] });
+    // Squash keeps the area: width = 1/height. Sampled, as the native driver has no division. A squash pivots on the
+    // floor, not the centre, so the body also moves down by H(1 − sq)/2 and its base stays where it lands.
+    const SQ = [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2];
+    const squashW = v.sq.interpolate({ inputRange: SQ, outputRange: SQ.map((s) => 1 / s), extrapolate: 'clamp' });
+    // The orb lights the floor from its centre, h0 above it. Lifted by ℓ (the hop plus the breathing float), h = h0 + ℓ:
+    // the light reaching the floor falls as 1/h² and the pool spreads as h (cos θ/d², scripts/make-assets.mjs).
+    const lift = Animated.add(v.ty, floatY); // negative = up
+    const h0 = MO.floor * S;
+    const LIFT = [-0.16, -0.12, -0.08, -0.04, 0, 0.04].map((x) => x * S);
+    const atLift = (f: (h: number) => number) => lift.interpolate({ inputRange: LIFT, outputRange: LIFT.map((ty) => f(h0 - ty)), extrapolate: 'clamp' });
     return {
       glowOpacity: v.pulse.interpolate({ inputRange: [0, 1], outputRange: [m.glow * 0.65, m.glow] }),
       glowScale: v.level.interpolate({ inputRange: [0, 10], outputRange: [1, 1.2] }),
+      glowLift: lift, // the halo is light scattered around the body: it goes where the body goes
+      poolOpacity: atLift((h) => m.glow * 0.7 * (h0 / h) ** 2),
+      poolScale: atLift((h) => h / h0),
       ringOpacity: v.level.interpolate({ inputRange: [0, 10], outputRange: [0.22, 0.62] }),
       ringScale: v.level.interpolate({ inputRange: [0, 10], outputRange: [1, 1.28] }),
-      floatY: v.breathe.interpolate({ inputRange: [0, 1], outputRange: [0, slow ? 0 : -3 * k] }),
+      floatY,
       floatScale: Animated.multiply(
         v.breathe.interpolate({ inputRange: [0, 1], outputRange: [1, slow ? 1.015 : 1.03] }),
         v.wake.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }),
       ),
       floatOpacity: v.wake.interpolate({ inputRange: [0, 1], outputRange: [m.opacity * 0.3, m.opacity] }),
-      tiltSX: Animated.multiply(v.sx, lvScale),
-      tiltSY: Animated.multiply(v.sy, lvScale),
+      squashY: v.sq.interpolate({ inputRange: [0.8, 1.2], outputRange: [0.1 * H, -0.1 * H], extrapolate: 'clamp' }),
+      tiltSX: Animated.multiply(Animated.multiply(v.sx, lvScale), squashW),
+      tiltSY: Animated.multiply(Animated.multiply(v.sy, lvScale), v.sq),
       tiltRot: v.rot.interpolate({ inputRange: [-360, 360], outputRange: ['-360deg', '360deg'] }),
       glanceX: v.glance.interpolate({ inputRange: [0, 1], outputRange: [-3 * k, 3 * k] }),
       handScale: v.hands.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }),
+      // The key light is fixed in the room, so its highlight stays put while the body tilts: turn it back by the tilt.
+      counterRot: v.rot.interpolate({ inputRange: [-360, 360], outputRange: ['360deg', '-360deg'] }),
     };
-  }, [mood, m, k, v]);
+  }, [mood, m, k, S, H, v]);
 
   const G = S * O.glow;
   const go = (box - G) / 2;
@@ -274,7 +311,10 @@ export function Orb({ mood, size = O.size.full, level = 0, animate = true, onPre
     <View style={{ position: 'absolute', left: bx, top: by, width: S, height: H }} pointerEvents="none">
       <Animated.View style={{ flex: 1, opacity: d.floatOpacity, transform: [{ translateY: d.floatY }, { scale: d.floatScale }] }}>
         <Animated.View
-          style={[abs, { transform: [{ translateY: v.ty }, { rotate: d.tiltRot }, { scaleX: d.tiltSX }, { scaleY: d.tiltSY }] }]}
+          style={[
+            abs,
+            { transform: [{ translateY: v.ty }, { translateY: d.squashY }, { rotate: d.tiltRot }, { scaleX: d.tiltSX }, { scaleY: d.tiltSY }] },
+          ]}
         >
           <Body mood={mood} S={S} H={H} />
           {prev && (
@@ -284,6 +324,21 @@ export function Orb({ mood, size = O.size.full, level = 0, animate = true, onPre
           )}
           <Animated.View style={[abs, { transform: [{ translateX: d.glanceX }] }]}>
             <Face mood={mood} S={S} H={H} blink={v.blink} mouth={v.mouth} />
+          </Animated.View>
+          {/* The key light's Blinn-Phong highlight on the clear coat, turned about the body's centre against the tilt. */}
+          <Animated.View
+            style={{
+              position: 'absolute',
+              left: ((ORB_SPEC.x - 2) * S) / 180,
+              top: ((ORB_SPEC.y - 2) * H) / 162,
+              width: (ORB_SPEC.w * S) / 180,
+              height: (ORB_SPEC.h * H) / 162,
+              opacity: m.shade,
+              transformOrigin: [S / 2 - ((ORB_SPEC.x - 2) * S) / 180, H / 2 - ((ORB_SPEC.y - 2) * H) / 162, 0],
+              transform: [{ rotate: d.counterRot }],
+            }}
+          >
+            <Image source={ORB_ART.bodySpec} style={{ width: '100%', height: '100%' }} />
           </Animated.View>
           {f.hands && <Hands S={S} H={H} mood={mood} opacity={v.hands} scale={d.handScale} />}
         </Animated.View>
@@ -295,11 +350,29 @@ export function Orb({ mood, size = O.size.full, level = 0, animate = true, onPre
     <Animated.View style={[abs, { transform: [{ scale: v.grow }] }]} pointerEvents="none">
       <Animated.Image
         source={ORB_ART.glow}
-        style={{ position: 'absolute', left: go, top: go, width: G, height: G, tintColor: m.body, opacity: d.glowOpacity, transform: [{ scale: d.glowScale }] }}
+        style={{
+          position: 'absolute',
+          left: go,
+          top: go,
+          width: G,
+          height: G,
+          tintColor: m.body,
+          opacity: d.glowOpacity,
+          transform: [{ translateY: d.glowLift }, { scale: d.glowScale }],
+        }}
       />
-      <Image
+      <Animated.Image
         source={ORB_ART.pool}
-        style={{ position: 'absolute', left: (box - PW) / 2, top: by + H - S * 0.04, width: PW, height: PH, tintColor: m.body, opacity: m.glow * 0.7 }}
+        style={{
+          position: 'absolute',
+          left: (box - PW) / 2,
+          top: by + H - S * 0.04,
+          width: PW,
+          height: PH,
+          tintColor: m.body,
+          opacity: d.poolOpacity,
+          transform: [{ scale: d.poolScale }],
+        }}
       />
       {mood === 'listening' && (
         <Animated.Image
@@ -334,16 +407,24 @@ export function Orb({ mood, size = O.size.full, level = 0, animate = true, onPre
 
 const abs = { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 } as const;
 
-/** The body: the tinted silhouette, the rim colour and the untinted highlight and sheen. Canvas 184 × 166 for a 180 × 162 body. */
+/**
+ * The body: the tinted silhouette, the rim colour, the lit side and the shading. Canvas 184 × 166 for a 180 × 162 body.
+ * The layers never change within a mood, so Android renders them once into one GPU texture that is only moved, turned
+ * and faded: each frame of the glow pulse repaints one image here instead of four (NFR-3).
+ */
 function Body({ mood, S, H }: { mood: Mood; S: number; H: number }) {
   const m = O.mood[mood];
-  const st = { position: 'absolute' as const, left: (-S * 2) / 180, top: (-H * 2) / 162, width: (S * 184) / 180, height: (H * 166) / 162 };
+  const w = (S * 184) / 180;
+  const h = (H * 166) / 162;
+  const st = { position: 'absolute' as const, left: 0, top: 0, width: w, height: h };
   return (
-    <>
+    <View style={{ position: 'absolute', left: (-S * 2) / 180, top: (-H * 2) / 162, width: w, height: h }} renderToHardwareTextureAndroid>
       <Image source={ORB_ART.bodyMask} style={[st, { tintColor: m.body }]} />
       <Image source={ORB_ART.bodyRim} style={[st, { tintColor: m.rim }]} />
+      {/* The lit side and coloured light (glow in the rim, light through the edges): scripts/make-assets.mjs. */}
+      <Image source={ORB_ART.bodyLight} style={[st, { tintColor: m.hi }]} />
       <Image source={ORB_ART.bodyShade} style={[st, { opacity: m.shade }]} />
-    </>
+    </View>
   );
 }
 
