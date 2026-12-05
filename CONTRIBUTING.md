@@ -42,8 +42,7 @@ If your change touches the UI or an Android action, please test it on a real pho
 
 ## Commits
 
-Write clear commit messages that say what changed and why. Reference requirement IDs from `SRS.md` where they apply,
-for example `FR-23: missing-info prompt`.
+Write clear commit messages that say what changed and why.
 
 ## Reporting a security or privacy problem
 

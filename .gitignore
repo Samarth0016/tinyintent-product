@@ -3,3 +3,9 @@
 .claude/settings.local.json
 app/modules/*/android/build/
 CLAUDE.md
+
+# Internal planning docs, kept local only
+/SRS.md
+/RELEASE_PLAN.md
+/DEVLOG.md
+app/AGENTS.md
