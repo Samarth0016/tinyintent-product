@@ -20,9 +20,10 @@ navigation and notes. Anything else is answered as "unknown" instead of guessed.
 - **Dates and times are computed by plain code**, not by the model.
 - **Fast on cheap hardware.** About 1.6 s median from submit to result on the Galaxy A32 (Helio G80, 4 GB RAM).
 
-The model is Qwen2.5-0.5B, fine-tuned for this task and quantized to Q4_K_M: a 398 MB (379 MiB) GGUF file. How it was
-trained and evaluated is written up in
-[Teaching a budget phone to understand you](https://www.samarthai.me/writing/teaching-a-budget-phone).
+The model is Qwen2.5-0.5B, fine-tuned for this task and quantized to Q4_K_M: a 398 MB (379 MiB) GGUF file, published on
+Hugging Face at [semitune/tinyintent-qwen2.5-0.5b](https://huggingface.co/semitune/tinyintent-qwen2.5-0.5b). How it was trained and evaluated is written up in
+[Teaching a budget phone to understand you](https://www.samarthai.me/writing/teaching-a-budget-phone), and the training
+code and data are in [tinyintent](https://github.com/Samarth0016/tinyintent).
 
 ## Repository layout
 
@@ -57,19 +58,19 @@ After changing `app.json`, stop Gradle (`./gradlew --stop` in `android/`) before
 
 ### Getting the model
 
-The model file is not in this repository. APK builds load it from the app's external files folder:
+The model file is not in this repository. Download it from Hugging Face
+([semitune/tinyintent-qwen2.5-0.5b](https://huggingface.co/semitune/tinyintent-qwen2.5-0.5b), folder `v1/`) and push it to the app's external files folder, which APK
+builds load it from:
 
 ```bash
-adb push tinyintent-qwen2.5-0.5b-ft-v1-Q4_K_M.gguf /sdcard/Android/data/com.tinyintent.app/files/models/
+hf download semitune/tinyintent-qwen2.5-0.5b v1/tinyintent-qwen2.5-0.5b-ft-v1-Q4_K_M.gguf --local-dir .
+adb push v1/tinyintent-qwen2.5-0.5b-ft-v1-Q4_K_M.gguf /sdcard/Android/data/com.tinyintent.app/files/models/
 ```
 
-The expected file name and SHA-256 are in [`app/src/core/models.ts`](app/src/core/models.ts).
-
-<!-- TODO: link where the fine-tuned GGUF can be downloaded (e.g. a Hugging Face repo or a GitHub release). -->
-
-Until the fine-tuned model is published, you can try the app with a stock base model such as
-`qwen2.5-0.5b-instruct-q4_k_m.gguf` from [Qwen/Qwen2.5-0.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF),
-selected on the Developer screen. Base models are much less accurate and slower.
+The expected file name and SHA-256 are in [`app/src/core/models.ts`](app/src/core/models.ts); the app refuses a file
+that doesn't match. For comparison you can also load a stock base model such as `qwen2.5-0.5b-instruct-q4_k_m.gguf` from
+[Qwen/Qwen2.5-0.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) on the Developer screen. Base
+models are much less accurate and slower.
 
 Play Store builds (AAB) ship the model as a Play Asset Delivery pack instead; see `app/plugins/with-model-pack.js`.
 
