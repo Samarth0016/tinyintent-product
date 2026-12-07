@@ -1,6 +1,10 @@
 *.gguf
+/.cache/
 .DS_Store
-.claude/settings.local.json
+.claude/
+.claude.json
+CLAUDE.local.md
+/design/claude-design-prompt.md
 app/modules/*/android/build/
 CLAUDE.md
 

@@ -60,11 +60,13 @@ After changing `app.json`, stop Gradle (`./gradlew --stop` in `android/`) before
 
 The model file is not in this repository. Download it from Hugging Face
 ([semitune/tinyintent-qwen2.5-0.5b](https://huggingface.co/semitune/tinyintent-qwen2.5-0.5b), folder `v1/`) and push it to the app's external files folder, which APK
-builds load it from:
+builds load it from. Run these commands from the repository root:
 
 ```bash
-hf download semitune/tinyintent-qwen2.5-0.5b v1/tinyintent-qwen2.5-0.5b-ft-v1-Q4_K_M.gguf --local-dir .
-adb push v1/tinyintent-qwen2.5-0.5b-ft-v1-Q4_K_M.gguf /sdcard/Android/data/com.tinyintent.app/files/models/
+hf download semitune/tinyintent-qwen2.5-0.5b v1/tinyintent-qwen2.5-0.5b-ft-v1-Q4_K_M.gguf --revision 57344d7efef080212951dc830c9e295461ba1dca --local-dir .cache/models
+# Open TinyIntent once after installation so Android creates its app-owned files directory.
+adb shell mkdir -p /sdcard/Android/data/com.tinyintent.app/files/models
+adb push .cache/models/v1/tinyintent-qwen2.5-0.5b-ft-v1-Q4_K_M.gguf /sdcard/Android/data/com.tinyintent.app/files/models/
 ```
 
 The expected file name and SHA-256 are in [`app/src/core/models.ts`](app/src/core/models.ts); the app refuses a file
@@ -72,7 +74,8 @@ that doesn't match. For comparison you can also load a stock base model such as 
 [Qwen/Qwen2.5-0.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) on the Developer screen. Base
 models are much less accurate and slower.
 
-Play Store builds (AAB) ship the model as a Play Asset Delivery pack instead; see `app/plugins/with-model-pack.js`.
+Play Store builds (AAB) ship the model as a Play Asset Delivery pack instead. Set `TINYINTENT_MODEL_DIR` to the
+absolute path of the downloaded `v1/` folder before building; see `app/plugins/with-model-pack.js`.
 
 ## Checks
 
@@ -89,5 +92,8 @@ part about privacy: a change that makes the app reach the network will not be me
 
 ## License
 
-[MIT](LICENSE). The bundled fonts (Inter, Outfit, JetBrains Mono) are under the SIL Open Font License. The Qwen2.5
-base model is released by the Qwen team under Apache 2.0.
+[MIT](LICENSE) covers the app code. The fonts have separate copyright notices and SIL Open Font Licenses:
+[Inter](app/assets/fonts/Inter-OFL.txt), [Outfit](app/assets/fonts/Outfit-OFL.txt), and
+[JetBrains Mono](app/assets/fonts/JetBrainsMono-OFL.txt). Android builds include these notices in `assets/fonts/`.
+The Qwen2.5 base model and the TinyIntent fine-tune are licensed under
+[Apache 2.0](app/assets/licenses/TinyIntent-model-LICENSE.txt); the Play asset pack includes this license alongside the GGUF.

@@ -56,6 +56,7 @@ def stageModel = tasks.register('stageModel') {
     project.delete(outDir)
     outDir.mkdirs()
     java.nio.file.Files.copy(src.toPath(), new File(outDir, modelName).toPath())
+    java.nio.file.Files.copy(new File(appRoot, 'assets/licenses/TinyIntent-model-LICENSE.txt').toPath(), new File(outDir, 'LICENSE.txt').toPath())
     logger.lifecycle("${PACK}: \${modelName} checked (SHA-256 \${modelSha.take(12)}…) and staged")
   }
 }
